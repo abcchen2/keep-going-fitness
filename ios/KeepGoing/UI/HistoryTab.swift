@@ -8,15 +8,16 @@ struct HistoryTab: View {
     var body: some View {
         TabPage {
             HStack {
-                Text(L("card_history")).font(.system(size: 20, weight: .semibold))
+                Text(L("card_history")).font(.system(size: 28, weight: .bold)).foregroundColor(Theme.text)
                 Spacer()
                 if !workout.history.isEmpty {
                     Button(L("action_clear_history")) { workout.clearHistory() }
+                        .foregroundColor(Theme.textSecondary)
                 }
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 48)
             if workout.history.isEmpty {
-                Text(L("history_empty")).foregroundColor(.secondary)
+                Hint(text: L("history_empty"))
             }
             ForEach(Array(workout.history.enumerated()), id: \.offset) { _, record in
                 HistoryRow(record: record)
@@ -30,16 +31,14 @@ struct HistoryRow: View {
 
     var body: some View {
         let date = Date(timeIntervalSince1970: Double(record.startedAt) / 1000)
-        VStack(alignment: .leading, spacing: 2) {
+        DarkCard(padding: 16) {
             Text(L("history_line", Format.historyDate.string(from: date), Format.duration(record.activeSec),
                    Format.distance(record.distanceM), record.calories))
                 .fontWeight(.medium)
-            Text(details).font(.caption).foregroundColor(.secondary)
+                .monospacedDigit()
+                .foregroundColor(Theme.text)
+            Text(details).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var details: String {

@@ -35,6 +35,8 @@ final class WorkoutTracker: ObservableObject {
     private var kcalPerMin = 0.0
     private var machineDistanceSeen = false
     private var machineCaloriesSeen = false
+    /// Record written by the last `finish()`, so `discard()` can take it back.
+    private var lastSaved: WorkoutRecord?
 
     private let distanceCounter = DeviceCounter(maxStepPerSecond: 15.0)
     private let calorieCounter = DeviceCounter(maxStepPerSecond: 0.5)
@@ -110,15 +112,35 @@ final class WorkoutTracker: ObservableObject {
         let s = stats
         logRes("log_workout_finished", s.activeSec, s.distanceM, s.calories)
         sendToMachine(.stop)
-        if s.activeSec >= Self.minRecordSec { saveRecord(s) }
+        // Saved right away so the record survives even if the app is closed on the summary
+        // screen; "Don't save" on that screen removes it again via discard().
+        if s.activeSec >= Self.minRecordSec {
+            lastSaved = saveRecord(s)
+            stats.recorded = true
+        }
     }
 
     /// From FINISHED back to IDLE (pedalling will then start a new workout automatically).
     func reset() {
         guard stats.status == .finished else { return }
+        lastSaved = nil
         resetAccumulators()
         stats = WorkoutStats()
     }
+
+    /// Like `reset()`, but first removes the record that `finish()` saved for this workout.
+    func discard() {
+        guard stats.status == .finished else { return }
+        if let r = lastSaved {
+            let list = history.filter { $0.startedAt != r.startedAt }
+            history = list
+            persistHistory(list)
+        }
+        reset()
+    }
+
+    /// Minimum active time for a workout to be kept in the history.
+    var minimumRecordSec: Int { Self.minRecordSec }
 
     func clearHistory() {
         history = []
@@ -217,7 +239,7 @@ final class WorkoutTracker: ObservableObject {
             resWeighted += Double(resistance) * Double(dt)
             rpmMs += dt
         }
-        if let hr = m.heartRate, hr > 0, now - m.heartRateUpdatedAt <= Self.staleMs {
+        if let hr = m.heartRate, hr > 0 {
             hrWeighted += Double(hr) * Double(dt)
             hrMs += dt
             if hr > hrMax { hrMax = hr }
@@ -276,13 +298,23 @@ final class WorkoutTracker: ObservableObject {
 
     // ------------------------------------------------------------------ history
 
-    private func saveRecord(_ s: WorkoutStats) {
+    @discardableResult
+    private func saveRecord(_ s: WorkoutStats) -> WorkoutRecord {
         let record = WorkoutRecord(
             startedAt: s.startedAt, activeSec: s.activeSec, distanceM: s.distanceM, calories: s.calories,
             avgRpm: s.avgRpm, avgResistance: s.avgResistance, avgHeartRate: s.avgHeartRate, maxHeartRate: s.maxHeartRate
         )
         let list = Array(([record] + history).prefix(Self.maxHistory))
         history = list
+        persistHistory(list)
+        return record
+    }
+
+    private func persistHistory(_ list: [WorkoutRecord]) {
+        if list.isEmpty {
+            settings.workoutHistoryJson = nil
+            return
+        }
         // Same JSON shape as the Android app.
         let arr: [[String: Any]] = list.map { r in
             [

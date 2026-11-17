@@ -5,7 +5,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,42 +13,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,40 +48,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.keepgoing.elliptical.EllipticalController
 import com.keepgoing.elliptical.R
-import com.keepgoing.elliptical.model.ConnectionPhase
-import com.keepgoing.elliptical.model.FoundDevice
-import com.keepgoing.elliptical.model.FtmsResistanceEncoding
-import com.keepgoing.elliptical.model.MachineState
-import com.keepgoing.elliptical.model.ProtocolChoice
-import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.CalorieAlgorithm
+import com.keepgoing.elliptical.model.ConnectionPhase
+import com.keepgoing.elliptical.model.FtmsResistanceEncoding
+import com.keepgoing.elliptical.model.ProtocolChoice
 import com.keepgoing.elliptical.model.WorkoutRecord
-import com.keepgoing.elliptical.model.WorkoutStats
 import com.keepgoing.elliptical.model.WorkoutStatus
-import com.keepgoing.elliptical.protocol.ResistanceTables
-import com.keepgoing.elliptical.workout.WorkoutTracker
-import kotlin.math.roundToInt
 
 /** Bottom navigation destinations. Workout is the start tab; Back from another tab returns to it. */
 private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector) {
-    WORKOUT(R.string.tab_workout, Icons.Filled.PlayArrow),
-    HISTORY(R.string.tab_history, Icons.Filled.DateRange),
-    SETTINGS(R.string.tab_settings, Icons.Filled.Settings),
+    WORKOUT(R.string.tab_workout, Icons.Outlined.PlayArrow),
+    HISTORY(R.string.tab_history, Icons.Outlined.DateRange),
+    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings),
 }
 
+/**
+ * Three pages, one per step of a workout (design "椭圆机续命 App 界面设计说明"):
+ *  - Home with the tab bar while not connected,
+ *  - Workout page (no tab bar) while connecting or connected,
+ *  - Summary page after a workout is finished, until it is saved or discarded.
+ */
 @Composable
 fun MainScreen(controller: EllipticalController, withBluetooth: (() -> Unit) -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
@@ -111,60 +97,65 @@ fun MainScreen(controller: EllipticalController, withBluetooth: (() -> Unit) -> 
     val inSession = state.phase != ConnectionPhase.IDLE && state.phase != ConnectionPhase.SCANNING
 
     var tab by rememberSaveable { mutableStateOf(Tab.WORKOUT) }
-    BackHandler(enabled = tab != Tab.WORKOUT) { tab = Tab.WORKOUT }
+    val onHome = stats.status != WorkoutStatus.FINISHED && !inSession
+    BackHandler(enabled = onHome && tab != Tab.WORKOUT) { tab = Tab.WORKOUT }
     // One scroll state per tab so switching tabs keeps each tab's position.
-    val workoutList = rememberLazyListState()
     val historyList = rememberLazyListState()
     val settingsList = rememberLazyListState()
 
+    if (stats.status == WorkoutStatus.FINISHED) {
+        SummaryScreen(
+            stats = stats,
+            minRecordSec = controller.workout.minimumRecordSec,
+            onSave = { controller.workout.reset() },
+            onDiscard = { controller.workout.discard() },
+        )
+        return
+    }
+    if (inSession) {
+        var pedalling by remember(state.protocol) { mutableStateOf(controller.demoPedalling) }
+        WorkoutScreen(
+            state = state,
+            stats = stats,
+            tracker = controller.workout,
+            screenKeptOn = active,
+            demoPedalling = pedalling,
+            onDemoPedalling = {
+                pedalling = it
+                controller.demoPedalling = it
+            },
+            onSetResistance = { controller.setResistance(it) },
+            onDisconnect = { controller.disconnect() },
+        )
+        return
+    }
+
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Palette.background,
         bottomBar = { BottomBar(tab, onSelect = { tab = it }) },
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
         when (tab) {
-            Tab.WORKOUT -> TabColumn(modifier, workoutList) {
-                if (inSession) {
-                    item { SessionBar(state, onDisconnect = { controller.disconnect() }) }
-                } else {
-                    item { Header() }
-                    item { StatusCard(state, onDisconnect = { controller.disconnect() }) }
-                }
-                if (inSession || stats.status != WorkoutStatus.IDLE) {
-                    item { WorkoutCard(stats, state, controller.workout) }
-                    if (state.protocol == ProtocolKind.DEMO && inSession) {
-                        item { DemoCard(controller) }
-                    }
-                }
-                if (inSession) {
-                    item { ResistanceCard(state, onSet = { controller.setResistance(it) }) }
-                } else {
-                    item {
-                        ConnectCard(
-                            scanning = state.phase == ConnectionPhase.SCANNING,
-                            lastName = controller.settings.lastDeviceName ?: controller.settings.lastDeviceAddress,
-                            onScan = { withBluetooth { controller.startScan() } },
-                            onStopScan = { controller.stopScan() },
-                            onConnectLast = { withBluetooth { controller.connectLast() } },
-                            // Demo mode needs no Bluetooth permission (spec demo-mode, req 1.2).
-                            onDemo = { controller.startDemo() },
-                        )
-                    }
-                    items(devices, key = { it.address }) { d ->
-                        DeviceRow(d, highlight = controller.likelyMachine(d)) {
-                            withBluetooth { controller.connect(d.address, d.name) }
-                        }
-                    }
-                }
-            }
+            Tab.WORKOUT -> HomeScreen(
+                modifier = modifier,
+                state = state,
+                stats = stats,
+                devices = devices,
+                lastName = controller.settings.lastDeviceName ?: controller.settings.lastDeviceAddress,
+                likelyMachine = { controller.likelyMachine(it) },
+                onConnectLast = { withBluetooth { controller.connectLast() } },
+                onScan = { withBluetooth { controller.startScan() } },
+                onStopScan = { controller.stopScan() },
+                onConnect = { d -> withBluetooth { controller.connect(d.address, d.name) } },
+                // Demo mode needs no Bluetooth permission (spec demo-mode, req 1.2).
+                onDemo = { controller.startDemo() },
+                onFinishWorkout = { controller.workout.finish() },
+            )
             Tab.HISTORY -> TabColumn(modifier, historyList) {
                 item { HistoryHeader(hasRecords = history.isNotEmpty(), onClear = { controller.workout.clearHistory() }) }
                 items(history) { HistoryRow(it) }
             }
             Tab.SETTINGS -> TabColumn(modifier, settingsList) {
-                // Full device details (protocol, model, firmware, battery) live here while connected;
-                // the Workout tab only shows the compact session bar.
-                if (inSession) item { StatusCard(state, onDisconnect = { controller.disconnect() }) }
                 item { SettingsCard(controller) }
                 item { DebugCard(controller, logs, connected = state.phase == ConnectionPhase.READY) }
             }
@@ -177,7 +168,7 @@ private fun TabColumn(modifier: Modifier, listState: LazyListState, content: Laz
     LazyColumn(
         modifier = modifier,
         state = listState,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -185,7 +176,7 @@ private fun TabColumn(modifier: Modifier, listState: LazyListState, content: Laz
 
 @Composable
 private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+    NavigationBar(containerColor = Palette.card, tonalElevation = 0.dp) {
         Tab.entries.forEach { t ->
             NavigationBarItem(
                 selected = t == selected,
@@ -193,280 +184,13 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
                 icon = { Icon(t.icon, contentDescription = null) },
                 label = { Text(stringResource(t.labelRes)) },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = Color.Gray,
-                    unselectedTextColor = Color.Gray,
+                    selectedIconColor = Palette.accent,
+                    selectedTextColor = Palette.accent,
+                    indicatorColor = Palette.control,
+                    unselectedIconColor = Palette.textSecondary,
+                    unselectedTextColor = Palette.textSecondary,
                 ),
             )
-        }
-    }
-}
-
-/** One-line connection status for the Workout tab while connected, so the metrics and resistance fit on screen. */
-@Composable
-private fun SessionBar(state: MachineState, onDisconnect: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PhaseDot(state.phase)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(state.phase.labelRes), fontWeight = FontWeight.Medium)
-                state.deviceName?.let {
-                    Text(
-                        " · $it",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDisconnect) { Text(stringResource(R.string.action_disconnect)) }
-            }
-            state.lastError?.let {
-                Text(
-                    stringResource(it),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhaseDot(phase: ConnectionPhase) {
-    val color = when (phase) {
-        ConnectionPhase.READY -> Color(0xFF2E7D32)
-        ConnectionPhase.IDLE -> Color.Gray
-        else -> Color(0xFFF9A825)
-    }
-    Box(Modifier.size(12.dp).background(color, RoundedCornerShape(6.dp)))
-}
-
-@Composable
-private fun Header() {
-    Column {
-        Text(stringResource(R.string.app_name), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Text(
-            stringResource(R.string.app_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-        )
-    }
-}
-
-@Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            content()
-        }
-    }
-}
-
-@Composable
-private fun StatusCard(state: MachineState, onDisconnect: () -> Unit) {
-    SectionCard(stringResource(R.string.card_status)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PhaseDot(state.phase)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(state.phase.labelRes), fontWeight = FontWeight.Medium)
-            Spacer(Modifier.weight(1f))
-            if (state.phase != ConnectionPhase.IDLE && state.phase != ConnectionPhase.SCANNING) {
-                TextButton(onClick = onDisconnect) { Text(stringResource(R.string.action_disconnect)) }
-            }
-        }
-        state.deviceName?.let { Text(stringResource(R.string.label_device, it, state.deviceAddress.orEmpty())) }
-        state.protocol?.let { Text(stringResource(R.string.label_protocol, stringResource(it.labelRes))) }
-        state.machineDescription?.let { Text(stringResource(R.string.label_machine, it.resolve(LocalContext.current))) }
-        val extra = listOfNotNull(
-            state.modelNumber?.let { stringResource(R.string.label_model, it) },
-            state.firmware?.let { stringResource(R.string.label_firmware, it) },
-            state.battery?.takeIf { it > 0 }?.let { stringResource(R.string.label_battery, it) },
-        )
-        if (extra.isNotEmpty()) Text(extra.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-        state.lastError?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-    }
-}
-
-@Composable
-private fun ResistanceCard(state: MachineState, onSet: (Int) -> Unit) {
-    SectionCard(stringResource(R.string.card_resistance)) {
-        val min = state.resistanceMin
-        val max = state.resistanceMax.coerceAtLeast(min + 1)
-        var slider by remember { mutableFloatStateOf(state.targetResistance.toFloat()) }
-        LaunchedEffect(state.targetResistance) { slider = state.targetResistance.toFloat() }
-
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            FilledTonalButton(
-                onClick = { onSet(state.targetResistance - 1) },
-                modifier = Modifier.size(84.dp),
-                shape = RoundedCornerShape(20.dp),
-                enabled = state.targetResistance > min,
-            ) { Text("−", fontSize = 40.sp) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    slider.roundToInt().toString(),
-                    fontSize = 64.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    stringResource(R.string.label_machine_feedback, state.reportedResistance?.toString() ?: "—"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Button(
-                onClick = { onSet(state.targetResistance + 1) },
-                modifier = Modifier.size(84.dp),
-                shape = RoundedCornerShape(20.dp),
-                enabled = state.targetResistance < max,
-            ) { Text("+", fontSize = 40.sp) }
-        }
-        Slider(
-            value = slider.coerceIn(min.toFloat(), max.toFloat()),
-            onValueChange = { slider = it },
-            onValueChangeFinished = { onSet(slider.roundToInt()) },
-            valueRange = min.toFloat()..max.toFloat(),
-            steps = (max - min - 1).coerceAtLeast(0),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            val presets = listOf(min, min + (max - min) / 4, min + (max - min) / 2, min + (max - min) * 3 / 4, max).distinct()
-            presets.forEach { p ->
-                OutlinedButton(
-                    onClick = { onSet(p) },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(0.dp),
-                ) { Text("$p") }
-            }
-        }
-        Text(
-            stringResource(R.string.label_range, min, max, stringResource(state.resistanceRangeSource)).let { range ->
-                state.resistanceMode?.let {
-                    stringResource(R.string.label_range_mode, range, stringResource(ResistanceTables.modeText(it)))
-                } ?: range
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-        )
-        if (!state.controlReady) {
-            Text(stringResource(R.string.hint_setting_up), color = Color(0xFFF9A825), style = MaterialTheme.typography.bodySmall)
-        }
-        if (state.protocol == ProtocolKind.HUANTONG) {
-            Text(
-                stringResource(R.string.hint_huantong),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray,
-            )
-        }
-        if (state.protocol == ProtocolKind.V1 && state.reportedResistance == null) {
-            Text(stringResource(R.string.hint_v1), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        }
-    }
-}
-
-private fun formatDuration(sec: Int): String =
-    if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec % 3600 / 60, sec % 60) else "%02d:%02d".format(sec / 60, sec % 60)
-
-@Composable
-private fun formatDistance(m: Double): String =
-    if (m >= 1000) stringResource(R.string.unit_km, m / 1000) else stringResource(R.string.unit_m, m)
-
-@Composable
-private fun WorkoutCard(stats: WorkoutStats, state: MachineState, tracker: WorkoutTracker) {
-    val now = android.os.SystemClock.elapsedRealtime()
-    val liveRpm = state.rpm?.takeIf { it > 0 && now - state.rpmUpdatedAt <= 5000 }
-    val liveHr = state.heartRate?.takeIf { now - state.heartRateUpdatedAt <= 5000 }
-
-    SectionCard(stringResource(R.string.card_workout, stringResource(stats.status.labelRes))) {
-        Text(
-            formatDuration(stats.activeSec),
-            fontSize = 44.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Row(Modifier.fillMaxWidth()) {
-            Metric(stringResource(R.string.metric_distance), formatDistance(stats.distanceM), Modifier.weight(1f))
-            Metric(stringResource(R.string.metric_calories), "%.1f".format(stats.calories), Modifier.weight(1f))
-            Metric(stringResource(R.string.metric_heart_rate), liveHr?.toString(), Modifier.weight(1f))
-        }
-        Row(Modifier.fillMaxWidth()) {
-            Metric(stringResource(R.string.metric_cadence), liveRpm?.let { "%.0f".format(it) } ?: "0", Modifier.weight(1f))
-            Metric(stringResource(R.string.metric_speed), "%.1f".format(stats.speedKmh), Modifier.weight(1f))
-            Metric(stringResource(R.string.metric_burn_rate), "%.1f".format(stats.kcalPerMin), Modifier.weight(1f))
-        }
-        Text(
-            listOfNotNull(
-                stringResource(R.string.stat_avg_rpm, stats.avgRpm),
-                stringResource(R.string.stat_avg_resistance, stats.avgResistance),
-                stats.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
-                stats.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
-            ).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            stringResource(R.string.label_sources, stringResource(stats.distanceSource.labelRes), stringResource(stats.calorieSource.labelRes)),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            when (stats.status) {
-                WorkoutStatus.IDLE -> {
-                    Button(onClick = { tracker.start() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_start)) }
-                }
-                WorkoutStatus.RUNNING, WorkoutStatus.AUTO_PAUSED -> {
-                    OutlinedButton(onClick = { tracker.pause() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_pause)) }
-                    Button(onClick = { tracker.finish() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_finish)) }
-                }
-                WorkoutStatus.PAUSED -> {
-                    Button(onClick = { tracker.resume() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_resume)) }
-                    OutlinedButton(onClick = { tracker.finish() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_finish)) }
-                }
-                WorkoutStatus.FINISHED -> {
-                    OutlinedButton(onClick = { tracker.reset() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_close)) }
-                    Button(onClick = { tracker.start() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_new_workout)) }
-                }
-            }
-        }
-        if (stats.status == WorkoutStatus.IDLE) {
-            Text(stringResource(R.string.hint_auto_start), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        }
-        state.machineRunState?.let {
-            Text(stringResource(R.string.label_machine_state, stringResource(it)), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        }
-    }
-}
-
-@Composable
-private fun DemoCard(controller: EllipticalController) {
-    var pedalling by remember { mutableStateOf(controller.demoPedalling) }
-    SectionCard(stringResource(R.string.card_demo)) {
-        Text(
-            stringResource(R.string.hint_demo),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-        )
-        SwitchRow(stringResource(R.string.label_pedalling), pedalling) {
-            pedalling = it
-            controller.demoPedalling = it
         }
     }
 }
@@ -475,11 +199,20 @@ private fun DemoCard(controller: EllipticalController) {
 private fun HistoryHeader(hasRecords: Boolean, onClear: () -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.card_history), fontWeight = FontWeight.SemiBold, fontSize = 20.sp, modifier = Modifier.weight(1f))
-            if (hasRecords) TextButton(onClick = onClear) { Text(stringResource(R.string.action_clear_history)) }
+            Text(
+                stringResource(R.string.card_history),
+                fontWeight = FontWeight.Bold,
+                fontSize = 28.sp,
+                color = Palette.text,
+                modifier = Modifier.weight(1f),
+            )
+            if (hasRecords) {
+                TextButton(onClick = onClear) { Text(stringResource(R.string.action_clear_history), color = Palette.textSecondary) }
+            }
         }
         if (!hasRecords) {
-            Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = Color.Gray)
+            Spacer(Modifier.height(8.dp))
+            Hint(stringResource(R.string.history_empty))
         }
     }
 }
@@ -487,99 +220,29 @@ private fun HistoryHeader(hasRecords: Boolean, onClear: () -> Unit) {
 @Composable
 private fun HistoryRow(r: WorkoutRecord) {
     val fmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(
-                stringResource(
-                    R.string.history_line,
-                    fmt.format(java.util.Date(r.startedAt)),
-                    formatDuration(r.activeSec),
-                    formatDistance(r.distanceM),
-                    r.calories,
-                ),
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                listOfNotNull(
-                    stringResource(R.string.stat_avg_rpm, r.avgRpm),
-                    stringResource(R.string.stat_avg_resistance, r.avgResistance),
-                    r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
-                    r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Metric(label: String, value: String?, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value ?: "—", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-    }
-}
-
-@Composable
-private fun ConnectCard(
-    scanning: Boolean,
-    lastName: String?,
-    onScan: () -> Unit,
-    onStopScan: () -> Unit,
-    onConnectLast: () -> Unit,
-    onDemo: () -> Unit,
-) {
-    SectionCard(stringResource(R.string.card_connect)) {
+    DarkCard(padding = 16.dp) {
         Text(
-            stringResource(R.string.hint_connect),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
+            stringResource(
+                R.string.history_line,
+                fmt.format(java.util.Date(r.startedAt)),
+                formatDuration(r.activeSec),
+                formatDistance(r.distanceM),
+                r.calories,
+            ),
+            color = Palette.text,
+            fontWeight = FontWeight.Medium,
+            style = TabularNumbers,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (scanning) {
-                OutlinedButton(onClick = onStopScan) { Text(stringResource(R.string.action_stop_scan)) }
-            } else {
-                Button(onClick = onScan) { Text(stringResource(R.string.action_scan)) }
-            }
-            if (lastName != null) {
-                OutlinedButton(onClick = onConnectLast) { Text(stringResource(R.string.action_connect_last, lastName), maxLines = 1) }
-            }
-        }
-        HorizontalDivider()
-        Text(stringResource(R.string.hint_no_machine), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        FilledTonalButton(onClick = onDemo) { Text(stringResource(R.string.action_demo)) }
-    }
-}
-
-@Composable
-private fun DeviceRow(d: FoundDevice, highlight: Boolean, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        ),
-    ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(d.name ?: stringResource(R.string.label_no_name), fontWeight = FontWeight.Medium)
-                Text(
-                    d.address + if (d.serviceHints.isNotEmpty()) {
-                        "  " + stringResource(R.string.label_services, d.serviceHints.joinToString(","))
-                    } else {
-                        ""
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Text("${d.rssi} dBm", style = MaterialTheme.typography.bodySmall)
-        }
+        Text(
+            listOfNotNull(
+                stringResource(R.string.stat_avg_rpm, r.avgRpm),
+                stringResource(R.string.stat_avg_resistance, r.avgResistance),
+                r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
+                r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
+            ).joinToString(" · "),
+            fontSize = 13.sp,
+            color = Palette.textSecondary,
+        )
     }
 }
 
@@ -723,7 +386,7 @@ private fun DebugCard(controller: EllipticalController, logs: List<String>, conn
             }
             val queued = stringResource(R.string.debug_queued)
             Button(onClick = { result = controller.sendRaw(ch, hex) ?: queued }) { Text(stringResource(R.string.action_send)) }
-            result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            result?.let { Hint(it) }
             HorizontalDivider()
         }
         Spacer(Modifier.height(4.dp))

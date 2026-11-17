@@ -66,6 +66,8 @@ class WorkoutTracker(
     private var kcalPerMin = 0.0
     private var machineDistanceSeen = false
     private var machineCaloriesSeen = false
+    /** Record written by the last [finish], so [discard] can take it back. */
+    private var lastSaved: WorkoutRecord? = null
 
     private val distanceCounter = DeviceCounter(maxStepPerSecond = 15.0)
     private val calorieCounter = DeviceCounter(maxStepPerSecond = 0.5)
@@ -122,15 +124,35 @@ class WorkoutTracker(
         val s = _stats.value
         logRes(R.string.log_workout_finished, s.activeSec, s.distanceM, s.calories)
         sendToMachine(WorkoutCommand.STOP)
-        if (s.activeSec >= MIN_RECORD_SEC) saveRecord(s)
+        // Saved right away so the record survives even if the app is closed on the summary
+        // screen; "Don't save" on that screen removes it again via discard().
+        if (s.activeSec >= MIN_RECORD_SEC) {
+            lastSaved = saveRecord(s)
+            _stats.value = _stats.value.copy(recorded = true)
+        }
     }
 
     /** From FINISHED back to IDLE (pedalling will then start a new workout automatically). */
     fun reset() {
         if (_stats.value.status != WorkoutStatus.FINISHED) return
+        lastSaved = null
         resetAccumulators()
         _stats.value = WorkoutStats()
     }
+
+    /** Like [reset], but first removes the record that [finish] saved for this workout. */
+    fun discard() {
+        if (_stats.value.status != WorkoutStatus.FINISHED) return
+        lastSaved?.let { r ->
+            val list = _history.value.filterNot { it.startedAt == r.startedAt }
+            _history.value = list
+            persistHistory(list)
+        }
+        reset()
+    }
+
+    /** Minimum active time for a workout to be kept in the history. */
+    val minimumRecordSec: Int get() = MIN_RECORD_SEC
 
     fun clearHistory() {
         _history.value = emptyList()
@@ -226,7 +248,7 @@ class WorkoutTracker(
             rpmMs += dt
         }
         val hr = m.heartRate
-        if (hr != null && hr > 0 && now - m.heartRateUpdatedAt <= STALE_MS) {
+        if (hr != null && hr > 0) {
             hrWeighted += hr * dt.toDouble()
             hrMs += dt
             if (hr > hrMax) hrMax = hr
@@ -280,7 +302,7 @@ class WorkoutTracker(
 
     // ------------------------------------------------------------------ history
 
-    private fun saveRecord(s: WorkoutStats) {
+    private fun saveRecord(s: WorkoutStats): WorkoutRecord {
         val record = WorkoutRecord(
             startedAt = s.startedAt,
             activeSec = s.activeSec,
@@ -293,6 +315,15 @@ class WorkoutTracker(
         )
         val list = (listOf(record) + _history.value).take(MAX_HISTORY)
         _history.value = list
+        persistHistory(list)
+        return record
+    }
+
+    private fun persistHistory(list: List<WorkoutRecord>) {
+        if (list.isEmpty()) {
+            settings.workoutHistoryJson = null
+            return
+        }
         val arr = JSONArray()
         for (r in list) {
             arr.put(

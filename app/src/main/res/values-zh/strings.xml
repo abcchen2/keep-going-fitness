@@ -3,7 +3,7 @@
      iOS 版（ios/）也使用这两份文件，由 scripts/gen-ios-strings.ps1 转换。 -->
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">椭圆机续命</string>
-    <string name="app_subtitle">Keep Going Elliptical · 无需登录，直连莫比 (Mobi) 椭圆机调阻力</string>
+    <string name="app_subtitle">直连莫比椭圆机调阻力 · 无需登录</string>
 
     <!-- 底部导航 -->
     <string name="tab_workout">运动</string>
@@ -88,7 +88,6 @@
     <string name="toast_enable_bt">请先在系统设置中打开蓝牙</string>
 
     <!-- 主界面：状态 -->
-    <string name="card_status">状态</string>
     <string name="action_disconnect">断开</string>
     <string name="label_device">设备: %1$s  %2$s</string>
     <string name="label_protocol">协议: %1$s</string>
@@ -107,13 +106,12 @@
     <string name="hint_v1">1.0 盒子需要先收到机器状态帧，请踩动几圈椭圆机。</string>
 
     <!-- 主界面：锻炼 -->
-    <string name="card_workout">本次锻炼 · %1$s</string>
     <string name="metric_distance">里程</string>
-    <string name="metric_calories">热量 kcal</string>
+    <string name="metric_calories">热量</string>
     <string name="metric_heart_rate">心率</string>
-    <string name="metric_cadence">踏频 rpm</string>
-    <string name="metric_speed">速度 km/h</string>
-    <string name="metric_burn_rate">消耗 kcal/分</string>
+    <string name="metric_cadence">踏频</string>
+    <string name="metric_speed">速度</string>
+    <string name="metric_burn_rate">消耗</string>
     <string name="stat_avg_rpm">平均踏频 %1$.0f</string>
     <string name="stat_avg_resistance">平均阻力 %1$.1f</string>
     <string name="stat_avg_hr">平均心率 %1$d</string>
@@ -124,7 +122,6 @@
     <string name="action_resume">继续</string>
     <string name="action_finish">结束</string>
     <string name="action_close">关闭</string>
-    <string name="action_new_workout">开始新锻炼</string>
     <string name="hint_auto_start">开始踩动会自动开始计时，停止踩动一段时间会自动暂停。</string>
     <string name="label_machine_state">机器状态: %1$s</string>
     <string name="unit_km">%1$.2f 公里</string>
@@ -132,7 +129,6 @@
 
     <!-- 主界面：演示模式 -->
     <string name="card_demo">演示模式</string>
-    <string name="hint_demo">当前是模拟椭圆机：踏频随阻力变化，心率随强度上升，阻力 300 毫秒后回读。关掉“正在踩动”可以看到自动暂停。</string>
     <string name="label_pedalling">正在踩动</string>
 
     <!-- 主界面：锻炼记录 -->
@@ -143,15 +139,38 @@
     <string name="action_clear_history">清空记录</string>
 
     <!-- 主界面：连接 -->
-    <string name="card_connect">连接椭圆机</string>
-    <string name="hint_connect">先给椭圆机通电并踩几圈唤醒蓝牙盒子。不要同时打开官方 App。</string>
-    <string name="action_stop_scan">停止扫描</string>
     <string name="action_scan">扫描设备</string>
-    <string name="action_connect_last">连接上次: %1$s</string>
-    <string name="hint_no_machine">没有椭圆机？可以先用演示模式体验全部功能。</string>
-    <string name="action_demo">演示模式 Demo（无需设备）</string>
     <string name="label_no_name">(无名称)</string>
     <string name="label_services">服务: %1$s</string>
+
+    <!-- 首页、运动页、总结页 -->
+    <string name="home_connect_last">连接上次的设备</string>
+    <string name="home_scanning">正在扫描… 点按停止</string>
+    <string name="home_scan_other">扫描其他设备</string>
+    <string name="home_demo_link">没有椭圆机？体验演示模式</string>
+    <string name="home_tip_wake">给椭圆机通电并踩几圈，唤醒蓝牙盒子</string>
+    <string name="home_tip_official">不要同时打开官方 App</string>
+    <string name="home_unfinished">未结束的锻炼 · %1$s</string>
+    <string name="workout_levels_total">共 %1$d 档</string>
+    <string name="workout_hold_to_finish">长按结束</string>
+    <string name="workout_footer">运动模式 · 屏幕保持常亮</string>
+    <string name="workout_device_details">设备详情</string>
+    <string name="cd_resistance_down">降低阻力</string>
+    <string name="cd_resistance_up">提高阻力</string>
+    <string name="unit_meter">米</string>
+    <string name="unit_kilometer">公里</string>
+    <string name="unit_kcal_per_min">kcal/分</string>
+    <string name="metric_avg_cadence">平均踏频</string>
+    <string name="metric_avg_resistance">平均阻力</string>
+    <string name="metric_avg_hr">平均心率</string>
+    <string name="metric_max_hr">最高心率</string>
+    <string name="summary_title">锻炼完成</string>
+    <string name="summary_total_time">总时长</string>
+    <string name="summary_sources">里程、热量：%1$s</string>
+    <string name="summary_too_short">不足 %1$d 秒的锻炼不会保存记录</string>
+    <string name="action_save_record">保存记录</string>
+    <string name="action_discard">不保存</string>
+    <string name="action_done">完成</string>
 
     <!-- 主界面：设置 -->
     <string name="card_settings">设置</string>

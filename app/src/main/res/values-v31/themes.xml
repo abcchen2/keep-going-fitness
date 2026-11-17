@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash: dark background to match the app instead of the default white. -->
+    <style name="Theme.KeepGoing" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF0E1210</item>
+        <item name="android:navigationBarColor">#FF0E1210</item>
+        <item name="android:windowBackground">#FF0E1210</item>
+        <item name="android:windowSplashScreenBackground">#FF0E1210</item>
+    </style>
+</resources>

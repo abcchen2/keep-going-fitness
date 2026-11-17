@@ -3,7 +3,7 @@
      The iOS app (ios/) uses these files too: scripts/gen-ios-strings.ps1 converts them. -->
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Keep Going Elliptical</string>
-    <string name="app_subtitle">Control Mobi ellipticals directly over Bluetooth, no login needed</string>
+    <string name="app_subtitle">Set Mobi elliptical resistance directly · no login</string>
 
     <!-- Bottom navigation -->
     <string name="tab_workout">Workout</string>
@@ -90,7 +90,6 @@
     <string name="toast_enable_bt">Please turn on Bluetooth in system settings</string>
 
     <!-- Main screen: status -->
-    <string name="card_status">Status</string>
     <string name="action_disconnect">Disconnect</string>
     <string name="label_device">Device: %1$s  %2$s</string>
     <string name="label_protocol">Protocol: %1$s</string>
@@ -109,13 +108,12 @@
     <string name="hint_v1">A 1.0 box needs a status frame first. Pedal a few strokes.</string>
 
     <!-- Main screen: workout -->
-    <string name="card_workout">This workout · %1$s</string>
     <string name="metric_distance">Distance</string>
-    <string name="metric_calories">Calories kcal</string>
+    <string name="metric_calories">Calories</string>
     <string name="metric_heart_rate">Heart rate</string>
-    <string name="metric_cadence">Cadence rpm</string>
-    <string name="metric_speed">Speed km/h</string>
-    <string name="metric_burn_rate">Burn kcal/min</string>
+    <string name="metric_cadence">Cadence</string>
+    <string name="metric_speed">Speed</string>
+    <string name="metric_burn_rate">Burn rate</string>
     <string name="stat_avg_rpm">Avg cadence %1$.0f</string>
     <string name="stat_avg_resistance">Avg resistance %1$.1f</string>
     <string name="stat_avg_hr">Avg HR %1$d</string>
@@ -126,7 +124,6 @@
     <string name="action_resume">Resume</string>
     <string name="action_finish">Finish</string>
     <string name="action_close">Close</string>
-    <string name="action_new_workout">New workout</string>
     <string name="hint_auto_start">The timer starts when you start pedalling and pauses itself when you stop for a while.</string>
     <string name="label_machine_state">Machine state: %1$s</string>
     <string name="unit_km">%1$.2f km</string>
@@ -134,7 +131,6 @@
 
     <!-- Main screen: demo -->
     <string name="card_demo">Demo mode</string>
-    <string name="hint_demo">This is a simulated elliptical: cadence follows resistance, heart rate rises with effort, and resistance is echoed after 300 ms. Turn off \"Pedalling\" to see auto-pause.</string>
     <string name="label_pedalling">Pedalling</string>
 
     <!-- Main screen: history -->
@@ -145,15 +141,42 @@
     <string name="action_clear_history">Clear history</string>
 
     <!-- Main screen: connect -->
-    <string name="card_connect">Connect the elliptical</string>
-    <string name="hint_connect">Power on the elliptical and pedal a few strokes to wake the Bluetooth box. Do not run the official app at the same time.</string>
-    <string name="action_stop_scan">Stop scan</string>
     <string name="action_scan">Scan for devices</string>
-    <string name="action_connect_last">Connect last: %1$s</string>
-    <string name="hint_no_machine">No elliptical? Try every feature in demo mode first.</string>
-    <string name="action_demo">Demo mode (no device needed)</string>
     <string name="label_no_name">(no name)</string>
     <string name="label_services">services: %1$s</string>
+
+    <!-- Home, workout and summary screens -->
+    <string name="home_connect_last">Connect last device</string>
+    <string name="home_scanning">Scanning… tap to stop</string>
+    <string name="home_scan_other">Scan for other devices</string>
+    <string name="home_demo_link">No elliptical? Try demo mode</string>
+    <string name="home_tip_wake">Power on the elliptical and pedal a few strokes to wake the Bluetooth box</string>
+    <string name="home_tip_official">Do not run the official app at the same time</string>
+    <string name="home_unfinished">Unfinished workout · %1$s</string>
+    <string name="workout_levels_total">%1$d levels</string>
+    <string name="workout_hold_to_finish">Hold to finish</string>
+    <string name="workout_footer">Workout mode · screen stays on</string>
+    <string name="workout_device_details">Device details</string>
+    <string name="cd_resistance_down">Lower resistance</string>
+    <string name="cd_resistance_up">Raise resistance</string>
+    <string name="unit_meter">m</string>
+    <string name="unit_kilometer">km</string>
+    <string name="unit_kcal" translatable="false">kcal</string>
+    <string name="unit_kmh" translatable="false">km/h</string>
+    <string name="unit_rpm" translatable="false">rpm</string>
+    <string name="unit_bpm" translatable="false">bpm</string>
+    <string name="unit_kcal_per_min">kcal/min</string>
+    <string name="metric_avg_cadence">Avg cadence</string>
+    <string name="metric_avg_resistance">Avg resistance</string>
+    <string name="metric_avg_hr">Avg heart rate</string>
+    <string name="metric_max_hr">Max heart rate</string>
+    <string name="summary_title">Workout complete</string>
+    <string name="summary_total_time">Total time</string>
+    <string name="summary_sources">Distance and calories: %1$s</string>
+    <string name="summary_too_short">Workouts under %1$d s are not recorded</string>
+    <string name="action_save_record">Save record</string>
+    <string name="action_discard">Don\'t save</string>
+    <string name="action_done">Done</string>
 
     <!-- Main screen: settings -->
     <string name="card_settings">Settings</string>
