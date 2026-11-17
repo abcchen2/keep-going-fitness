@@ -71,6 +71,17 @@ final class AppSettings {
         set { d.set(newValue, forKey: Keys.history) }
     }
 
+    /// Peripherals classified as treadmills in an earlier session (spec multi-machine, req 1.1e).
+    /// After a reconnect the first writes would otherwise be sent before the type is read again.
+    var treadmillAddresses: [String] { d.stringArray(forKey: Keys.treadmills) ?? [] }
+
+    func rememberTreadmill(_ address: String) {
+        var list = treadmillAddresses
+        guard !list.contains(address) else { return }
+        list.append(address)
+        d.set(list, forKey: Keys.treadmills)
+    }
+
     private func int(_ key: String, _ fallback: Int) -> Int {
         d.object(forKey: key) as? Int ?? fallback
     }
@@ -88,5 +99,6 @@ final class AppSettings {
         static let calorieFactor = "calorie_factor"
         static let autoPause = "auto_pause_sec"
         static let history = "workout_history"
+        static let treadmills = "treadmill_addresses"
     }
 }

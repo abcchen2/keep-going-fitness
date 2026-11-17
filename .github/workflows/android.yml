@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [main]
+    branches: [main, multi-machine]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -29,12 +29,12 @@ jobs:
           ./gradlew assembleDebug lintDebug --console=plain
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk keep-going-elliptical-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk keep-going-fitness-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: keep-going-elliptical-apk
-          path: keep-going-elliptical-debug.apk
+          name: keep-going-fitness-apk
+          path: keep-going-fitness-debug.apk
 
       # Pushing a tag like v1.0.0 publishes the APK as a GitHub Release
       # (this is the "working app" download link for judges).
@@ -42,5 +42,5 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: keep-going-elliptical-debug.apk
+          files: keep-going-fitness-debug.apk
           generate_release_notes: true

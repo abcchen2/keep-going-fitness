@@ -9,6 +9,7 @@ import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.AppSettings
 import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.DataSource
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.WorkoutCommand
 import com.keepgoing.elliptical.model.WorkoutRecord
@@ -21,14 +22,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One workout session: time, distance, calories, cadence and heart-rate averages.
+ * One workout session: time, distance, calories, movement and heart-rate averages.
  *
  * Rules that keep the totals honest:
  *  - Accumulation happens in a single 1 Hz loop driven by the real elapsed time
  *    (SystemClock), never inside BLE notification callbacks. Several notifications per
  *    second therefore cannot multiply the totals.
- *  - Cadence older than [STALE_MS] counts as 0 (official app: zeroMovementData after 5 s),
+ *  - The movement signal (cadence for ellipticals and bikes, stroke rate for rowers, belt speed
+ *    for treadmills) older than [STALE_MS] counts as 0 (official app: zeroMovementData after 5 s),
  *    so a stale value cannot keep adding distance/calories after the user stops.
+ *  - Rowers and treadmills have no official formula: without a machine counter their calories
+ *    (and rower distance) are "not reported" rather than invented.
  *  - Machine-reported totals (V2 0x8813, FTMS) are running counters. Only their increase
  *    since the previous tick is added; resets and implausible jumps are ignored.
  *  - Time only counts while RUNNING; manual pause, auto pause and disconnects stop it.
@@ -69,8 +73,12 @@ class WorkoutTracker(
     /** Record written by the last [finish], so [discard] can take it back. */
     private var lastSaved: WorkoutRecord? = null
 
+    private var strokes = 0.0
+    private var machineType: Int? = null
+
     private val distanceCounter = DeviceCounter(maxStepPerSecond = 15.0)
     private val calorieCounter = DeviceCounter(maxStepPerSecond = 0.5)
+    private val strokeCounter = DeviceCounter(maxStepPerSecond = 2.0)
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -169,21 +177,22 @@ class WorkoutTracker(
 
         val m = machine()
         val connected = m.phase == ConnectionPhase.READY
-        val rpmFresh = connected && (m.rpm ?: 0.0) > 0 && now - m.rpmUpdatedAt <= STALE_MS
-        val rpm = if (rpmFresh) m.rpm ?: 0.0 else 0.0
+        val move = if (connected) movement(m, now) else 0.0
+        val moving = move > 0
         val status = _stats.value.status
 
         // Counters always track the latest machine value so a pause does not create a jump later.
         val counting = status == WorkoutStatus.RUNNING && connected
         val dDist = distanceCounter.step(m.deviceDistanceM, counting, dt)
         val dCal = calorieCounter.step(m.deviceCalories, counting, dt)
+        val dStrokes = strokeCounter.step(m.deviceStrokes, counting, dt)
 
         when (status) {
-            WorkoutStatus.IDLE -> if (rpmFresh) {
+            WorkoutStatus.IDLE -> if (moving) {
                 logRes(R.string.log_auto_start)
                 start()
             }
-            WorkoutStatus.AUTO_PAUSED -> if (rpmFresh) {
+            WorkoutStatus.AUTO_PAUSED -> if (moving) {
                 logRes(R.string.log_auto_resume)
                 idleMs = 0
                 setStatus(WorkoutStatus.RUNNING)
@@ -194,8 +203,8 @@ class WorkoutTracker(
                     publish(WorkoutStatus.AUTO_PAUSED, m)
                     return
                 }
-                accumulate(m, dt, rpm, rpmFresh, dDist, dCal, now)
-                idleMs = if (rpmFresh) 0 else idleMs + dt
+                accumulate(m, dt, move, dDist, dCal, dStrokes)
+                idleMs = if (moving) 0 else idleMs + dt
                 val limit = settings.autoPauseSec
                 if (limit > 0 && idleMs >= limit * 1000L) {
                     logRes(R.string.log_idle_pause, limit)
@@ -208,22 +217,47 @@ class WorkoutTracker(
         if (_stats.value.status == status) publish(status, m)
     }
 
-    private fun accumulate(m: MachineState, dt: Long, rpm: Double, rpmFresh: Boolean, dDist: Double, dCal: Double, now: Long) {
+    /**
+     * The family's movement signal (spec multi-machine, req 6.2), 0 when missing or older than
+     * [STALE_MS]: cadence (rpm), rower stroke rate (spm) or treadmill belt speed (km/h).
+     */
+    private fun movement(m: MachineState, now: Long): Double = when (m.family) {
+        MachineFamily.ROWER -> m.strokeRate?.takeIf { it > 0 && now - m.strokeRateUpdatedAt <= STALE_MS }
+        MachineFamily.TREADMILL -> m.deviceSpeedKmh?.takeIf { it > 0 && now - m.speedUpdatedAt <= STALE_MS }
+        else -> m.rpm?.takeIf { it > 0 && now - m.rpmUpdatedAt <= STALE_MS }
+    } ?: 0.0
+
+    /** [move] is the fresh movement signal (0 = not moving). */
+    private fun accumulate(m: MachineState, dt: Long, move: Double, dDist: Double, dCal: Double, dStrokes: Double) {
         activeMs += dt
         val sec = dt / 1000.0
         val resistance = m.reportedResistance ?: m.targetResistance
+        val family = m.family
+        val cadenceBased = family != MachineFamily.ROWER && family != MachineFamily.TREADMILL
+        machineType = m.machineType ?: machineType
 
         // Use a machine counter only once it has actually moved in this session: some boxes
         // send the field but leave it at 0, which would otherwise freeze the total.
         if (dDist > 0) machineDistanceSeen = true
         if (dCal > 0) machineCaloriesSeen = true
+        strokes += dStrokes
 
         if (m.deviceDistanceM != null && machineDistanceSeen) {
             distanceM += dDist
             distanceSource = DataSource.MACHINE
         } else {
-            distanceM += CalorieModel.speedKmh(rpm, m.machineType) / 3.6 * sec
-            distanceSource = DataSource.FORMULA
+            when (family) {
+                // Belt speed × time, the treadmill fallback of the official MotionData.
+                MachineFamily.TREADMILL -> {
+                    distanceM += move / 3.6 * sec
+                    distanceSource = DataSource.FORMULA
+                }
+                MachineFamily.ROWER -> distanceSource = DataSource.NOT_REPORTED
+                else -> {
+                    distanceM += CalorieModel.speedKmh(move, m.machineType) / 3.6 * sec
+                    distanceSource = DataSource.FORMULA
+                }
+            }
         }
 
         if (m.deviceCalories != null && machineCaloriesSeen) {
@@ -232,19 +266,23 @@ class WorkoutTracker(
             // Machine counters arrive in steps; smooth the displayed rate.
             val instant = if (sec > 0) dCal / sec * 60 else 0.0
             kcalPerMin = kcalPerMin * 0.8 + instant * 0.2
-        } else {
+        } else if (cadenceBased) {
             val rate = CalorieModel.kcalPerSecond(
-                settings.calorieAlgorithm, rpm, resistance, m.resistanceMax,
+                settings.calorieAlgorithm, move, resistance, m.resistanceMax,
                 settings.userWeightKg, m.machineType, m.subType,
             ) * settings.calorieFactorPercent / 100.0
             calories += rate * sec
             calorieSource = DataSource.FORMULA
             kcalPerMin = rate * 60
+        } else {
+            // No official formula for rowers and treadmills (MotionData.setTreadmillData).
+            calorieSource = DataSource.NOT_REPORTED
+            kcalPerMin = 0.0
         }
 
-        if (rpmFresh) {
-            rpmWeighted += rpm * dt
-            resWeighted += resistance * dt.toDouble()
+        if (move > 0) {
+            rpmWeighted += move * dt
+            if (cadenceBased) resWeighted += resistance * dt.toDouble()
             rpmMs += dt
         }
         val hr = m.heartRate
@@ -257,14 +295,20 @@ class WorkoutTracker(
 
     private fun publish(status: WorkoutStatus, m: MachineState) {
         val now = SystemClock.elapsedRealtime()
-        val rpmFresh = (m.rpm ?: 0.0) > 0 && now - m.rpmUpdatedAt <= STALE_MS
-        val rpm = if (rpmFresh) m.rpm ?: 0.0 else 0.0
-        val speed = if (status == WorkoutStatus.RUNNING) {
-            m.deviceSpeedKmh?.takeIf { rpmFresh } ?: CalorieModel.speedKmh(rpm, m.machineType)
-        } else {
+        val move = movement(m, now)
+        val speed = if (status != WorkoutStatus.RUNNING) {
             0.0
+        } else {
+            when (m.family) {
+                MachineFamily.TREADMILL -> move
+                MachineFamily.ROWER -> 0.0
+                else -> m.deviceSpeedKmh?.takeIf { move > 0 } ?: CalorieModel.speedKmh(move, m.machineType)
+            }
         }
+        machineType = m.machineType ?: machineType
         _stats.value = _stats.value.copy(
+            machineType = machineType,
+            strokes = strokes.toInt(),
             status = status,
             activeSec = (activeMs / 1000).toInt(),
             distanceM = distanceM,
@@ -298,6 +342,8 @@ class WorkoutTracker(
         kcalPerMin = 0.0
         machineDistanceSeen = false
         machineCaloriesSeen = false
+        strokes = 0.0
+        machineType = null
     }
 
     // ------------------------------------------------------------------ history
@@ -312,6 +358,8 @@ class WorkoutTracker(
             avgResistance = s.avgResistance,
             avgHeartRate = s.avgHeartRate,
             maxHeartRate = s.maxHeartRate,
+            machineType = s.machineType ?: MachineFamily.ELLIPTICAL.typeCode!!,
+            strokes = s.strokes.takeIf { s.family == MachineFamily.ROWER },
         )
         val list = (listOf(record) + _history.value).take(MAX_HISTORY)
         _history.value = list
@@ -335,7 +383,9 @@ class WorkoutTracker(
                     .put("rpm", r.avgRpm)
                     .put("res", r.avgResistance)
                     .put("hr", r.avgHeartRate ?: 0)
-                    .put("hrMax", r.maxHeartRate ?: 0),
+                    .put("hrMax", r.maxHeartRate ?: 0)
+                    .put("type", r.machineType)
+                    .apply { r.strokes?.let { put("strokes", it) } },
             )
         }
         settings.workoutHistoryJson = arr.toString()
@@ -356,6 +406,9 @@ class WorkoutTracker(
                     avgResistance = o.optDouble("res", 0.0),
                     avgHeartRate = o.optInt("hr", 0).takeIf { it > 0 },
                     maxHeartRate = o.optInt("hrMax", 0).takeIf { it > 0 },
+                    // Records saved before multi-machine support have no type: they are ellipticals.
+                    machineType = o.optInt("type", MachineFamily.ELLIPTICAL.typeCode!!),
+                    strokes = if (o.has("strokes")) o.optInt("strokes") else null,
                 )
             }
         } catch (e: Exception) {

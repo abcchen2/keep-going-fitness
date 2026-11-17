@@ -69,6 +69,8 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private var cancelledAt: [UUID: Int64] = [:]
     private var userDisconnect = false
     private var ready = false
+    /// Treadmill safety: every characteristic write passes this gate (spec multi-machine, req 1).
+    private let gate = WriteGate<Op>()
 
     init(listener: GattLinkListener) {
         self.listener = listener
@@ -76,6 +78,32 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     var isConnected: Bool { device != nil && ready }
+
+    var gateState: WriteGateState { gate.state }
+
+    /// The machine is not a treadmill: send the writes held so far, in order, and let later ones
+    /// through. Ignored once the gate is closed. Returns the number of released writes.
+    @discardableResult
+    func openGate() -> Int {
+        let released = gate.open()
+        released.forEach { enqueue($0) }
+        return released.count
+    }
+
+    /// The machine is a treadmill: from now on nothing is written to it. Writes held by the gate and
+    /// writes still waiting in the queue are dropped (callbacks get false), and so is a queued
+    /// subscription on the FTMS control point. A write already in flight cannot be recalled.
+    func closeGate() {
+        var dropped = gate.close()
+        let waiting = queue.filter { op in
+            op.kind == .write || (op.kind == .notify && !gate.allowDescriptor(op.ch.uuid.shortName))
+        }
+        queue.removeAll { op in waiting.contains { $0 === op } }
+        for op in waiting {
+            if op.kind == .write { dropped.append(op) } else { refuse(op) }
+        }
+        dropped.forEach { refuse($0) }
+    }
 
     /// GAP name of the connected device, if iOS knows it.
     var peripheralName: String? { device?.name }
@@ -148,6 +176,7 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 return
             }
             self.closeLink()
+            self.gate.reset()
             self.userDisconnect = false
             self.ready = false
             self.device = p
@@ -179,6 +208,8 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     /// Forgets the current device without reporting anything (like BluetoothGatt.close()).
     private func closeLink() {
         clearQueue()
+        // Writes held for this connection must never reach a later one.
+        gate.reset()
         connectTimeout?.cancel()
         connectTimeout = nil
         if let p = device {
@@ -285,21 +316,49 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     /// Keeps the write type the characteristic offers (without response if supported),
     /// the same choice as Android's default write type / FastBle in the official app.
+    /// Every characteristic write, from any protocol, goes through the gate.
     func write(_ ch: CBCharacteristic, _ data: [UInt8], _ done: ((Bool) -> Void)? = nil) {
         let type: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
-        enqueue(Op(kind: .write, ch: ch, data: data, writeType: type, onDone: done))
+        let op = Op(kind: .write, ch: ch, data: data, writeType: type, onDone: done)
+        guard device != nil else {
+            logRes("log_gatt_not_connected", op.label)
+            fail(op)
+            return
+        }
+        switch gate.submit(op) {
+        case .send: enqueue(op)
+        case .hold: break
+        case .drop: refuse(op)
+        }
     }
 
-    /// Number of writes for `ch` waiting in the queue (used to avoid piling up heartbeat frames).
+    /// Number of writes for `ch` waiting in the gate or the queue (used to avoid piling up heartbeat frames).
     func pendingWrites(_ ch: CBUUID) -> Int {
+        let held = gate.held.filter { $0.ch.uuid == ch }.count
         let queued = queue.filter { $0.kind == .write && $0.ch.uuid == ch }.count
         let inFlight = (current?.kind == .write && current?.ch.uuid == ch) ? 1 : 0
-        return queued + inFlight
+        return held + queued + inFlight
     }
 
     /// Enables notifications (iOS picks indications itself when that is all the characteristic offers).
     func enableNotify(_ ch: CBCharacteristic, _ done: ((Bool) -> Void)? = nil) {
+        let short = ch.uuid.shortName
+        if !gate.allowDescriptor(short) {
+            if gate.firstRefusal("cccd " + short) { logRes("log_write_blocked", "CCCD " + short) }
+            DispatchQueue.main.async { done?(false) }
+            return
+        }
         enqueue(Op(kind: .notify, ch: ch, onDone: done))
+    }
+
+    /// A write the gate refused: logged once per characteristic, callback gets false (asynchronously).
+    private func refuse(_ op: Op) {
+        let short = op.ch.uuid.shortName
+        let isNotify = op.kind == .notify
+        if gate.firstRefusal(isNotify ? "cccd " + short : short) {
+            logRes("log_write_blocked", isNotify ? "CCCD " + short : short)
+        }
+        DispatchQueue.main.async { [weak self] in self?.fail(op) }
     }
 
     private func enqueue(_ op: Op) {

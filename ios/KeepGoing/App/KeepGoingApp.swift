@@ -34,7 +34,7 @@ struct RootView: View {
             } else {
                 TabView(selection: $tab) {
                     HomeScreen()
-                        .tabItem { Label(L("tab_workout"), systemImage: "figure.elliptical") }
+                        .tabItem { Label(L("tab_workout"), systemImage: "figure.mixed.cardio") }
                         .tag(0)
                     HistoryTab()
                         .tabItem { Label(L("tab_history"), systemImage: "calendar") }

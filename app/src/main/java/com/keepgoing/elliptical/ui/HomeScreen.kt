@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.FoundDevice
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.WorkoutStats
 import com.keepgoing.elliptical.model.WorkoutStatus
@@ -67,11 +72,15 @@ internal fun HomeScreen(
     onScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnect: (FoundDevice) -> Unit,
-    onDemo: () -> Unit,
+    onDemo: (MachineFamily) -> Unit,
     onFinishWorkout: () -> Unit,
 ) {
     val scanning = state.phase == ConnectionPhase.SCANNING
     val scroll = rememberScrollState()
+    var pickDemo by remember { mutableStateOf(false) }
+    if (pickDemo) {
+        DemoPicker(onPick = { pickDemo = false; onDemo(it) }, onDismiss = { pickDemo = false })
+    }
     BoxWithConstraints(modifier) {
         Column(
             Modifier
@@ -118,7 +127,7 @@ internal fun HomeScreen(
                 }
             }
             TextButton(
-                onClick = onDemo,
+                onClick = { pickDemo = true },
                 modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).padding(top = 8.dp),
             ) { Text(stringResource(R.string.home_demo_link), color = Palette.accent, fontSize = 15.sp) }
             Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
@@ -247,6 +256,37 @@ private fun DeviceRow(d: FoundDevice, highlight: Boolean, onClick: () -> Unit) {
         }
         Text("${d.rssi} dBm", fontSize = 12.sp, color = Palette.textSecondary, style = TabularNumbers)
     }
+}
+
+/** Demo mode for each family; the elliptical comes first, as before (spec multi-machine, req 7.1). */
+@Composable
+private fun DemoPicker(onPick: (MachineFamily) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.card,
+        title = { Text(stringResource(R.string.home_demo_title), color = Palette.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(MachineFamily.ELLIPTICAL, MachineFamily.BIKE, MachineFamily.ROWER, MachineFamily.TREADMILL).forEach { f ->
+                    Text(
+                        stringResource(f.labelRes),
+                        color = Palette.text,
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Palette.control)
+                            .clickable(role = Role.Button) { onPick(f) }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close), color = Palette.accent) }
+        },
+    )
 }
 
 @Composable

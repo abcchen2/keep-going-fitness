@@ -18,7 +18,9 @@ enum BleUuids {
     static let v2SportType = CBUUID(string: "8802")        // read: [0] device type, [1] sub type
     static let v2Magnet = CBUUID(string: "8805")           // read: [0] number of magnets (for RPM)
     static let v2ResistanceRange = CBUUID(string: "8806")  // read: [0] r/w mode code, [1] min, [2] max
-    static let v2MachineState = CBUUID(string: "880E")     // notify: 0 stop / 1 run / 2 pause
+    static let v2MachineType = CBUUID(string: "8803")      // read: 0x18 = treadmill totals sent ÷ 10
+    static let v2MachineState = CBUUID(string: "880E")     // notify: 0 stop / 1 run / 2 pause; treadmill [1]==2 emergency stop
+    static let v2TreadmillSignal = CBUUID(string: "8814")  // notify (treadmill): u16be step interval, steps/min = 30000 / x
     static let v2Control = CBUUID(string: "880F")          // write: control instructions
     static let v2Interval = CBUUID(string: "8811")         // notify: u16be revolution interval (ms)
     static let v2ResistanceGear = CBUUID(string: "8812")   // read/notify: [0] current resistance
@@ -43,7 +45,9 @@ enum BleUuids {
     // --- FTMS (Fitness Machine Service) ---
     static let ftmsService = CBUUID(string: "1826")
     static let ftmsFeature = CBUUID(string: "2ACC")
+    static let ftmsTreadmillData = CBUUID(string: "2ACD")
     static let ftmsCrossTrainerData = CBUUID(string: "2ACE")
+    static let ftmsRowerData = CBUUID(string: "2AD1")
     static let ftmsIndoorBikeData = CBUUID(string: "2AD2")
     static let ftmsTrainingStatus = CBUUID(string: "2AD3")
     static let ftmsResistanceRange = CBUUID(string: "2AD6")

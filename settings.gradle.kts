@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "keep-going-elliptical"
+rootProject.name = "keep-going-fitness"
 include(":app")

@@ -23,7 +23,7 @@ struct LogCard: View {
         SectionCard(L("card_debug")) {
             HStack(spacing: 16) {
                 Button(L("action_copy_log")) {
-                    UIPasteboard.general.string = controller.logs.joined(separator: "\n")
+                    UIPasteboard.general.string = controller.logForSharing()
                 }
                 Button(L("action_clear")) { controller.clearLogs() }
             }

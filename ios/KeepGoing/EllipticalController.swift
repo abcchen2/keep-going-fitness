@@ -45,12 +45,24 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         return f
     }()
 
-    /// Per-workout time / distance / calories / heart rate. Starts by itself when pedalling begins.
+    /// The first frames of every characteristic are logged for volunteers (req 8.2).
+    private var frameCounts: [CBUUID: Int] = [:]
+    private var discoveredServices: [String] = []
+    private static let firstFrames = 3
+
+    /// Per-workout time / distance / calories / heart rate. Starts by itself when movement begins.
     private(set) lazy var workout: WorkoutTracker = {
         let tracker = WorkoutTracker(
             settings: self.settings,
             machine: { [unowned self] in self.state },
-            sendToMachine: { [unowned self] cmd in self.machineProtocol?.sendWorkout(cmd) },
+            // Treadmills: start / pause / finish only affect the app's recording (req 1.5, 5.7).
+            sendToMachine: { [unowned self] cmd in
+                if self.state.readOnly {
+                    self.logRes("log_command_not_sent", L(cmd.labelKey))
+                } else {
+                    self.machineProtocol?.sendWorkout(cmd)
+                }
+            },
             log: { [unowned self] line in self.log(line) }
         )
         tracker.begin()
@@ -146,9 +158,9 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         openLink()
     }
 
-    /// Simulated elliptical for people without a Mobi machine (spec: .kiro/specs/demo-mode).
-    /// Needs no Bluetooth permission and drives the real workout tracker.
-    func startDemo() {
+    /// Simulated machine for people without a Mobi machine (specs: .kiro/specs/demo-mode,
+    /// multi-machine req 7). Needs no Bluetooth permission and drives the real workout tracker.
+    func startDemo(_ family: MachineFamily = .elliptical) {
         stopScan()
         reconnectItem?.cancel()
         machineProtocol?.release()
@@ -156,14 +168,15 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         targetAddress = nil
         if link.isConnected { link.disconnect() }
         targetName = "Demo"
+        discoveredServices = []
         var s = MachineState()
         s.phase = .ready
-        s.deviceName = "Demo Elliptical"
+        s.deviceName = L("demo_device_name", L(family.labelKey))
         s.protocolKind = .demo
         s.targetResistance = 8
         state = s
         demoPedalling = true
-        let demo = DemoMachine(host: self)
+        let demo = DemoMachine(host: self, family: family)
         machineProtocol = demo
         demo.start()
     }
@@ -238,13 +251,49 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
             $0.lastError = nil
             $0.controlReady = false
         }
+        discoveredServices = link.services.map { $0.uuid.shortName }
+        frameCounts = [:]
         machineProtocol = p
+        // Before the protocol queues anything: decide what the write gate does (req 1.3).
+        decideGate(kind)
         p.start()
         if restoreResistanceAfterConnect {
             restoreResistanceAfterConnect = false
             let level = state.targetResistance
-            logRes("log_restore_level", level)
-            sendResistanceNow(level)
+            if state.resistanceControllable {
+                logRes("log_restore_level", level)
+                sendResistanceNow(level)
+            }
+        }
+    }
+
+    /// Treadmill evidence available at connect time closes the gate before the first write
+    /// (req 1.1 d/e, 1.1 c for FTMS). FTMS and HuanTong boards have no later type report, so the
+    /// gate opens now; 2.0 and 1.0 boxes keep it pending until the protocol reads the type.
+    private func decideGate(_ kind: ProtocolKind) {
+        let name = targetName
+        var treadmillReason: String?
+        if state.readOnly {
+            treadmillReason = "reason_session"
+        } else if name.hasPrefix("MB-MTH") || name.hasPrefix("MB-T") {
+            treadmillReason = "reason_name"
+        } else if let address = targetAddress, settings.treadmillAddresses.contains(address) {
+            treadmillReason = "reason_remembered"
+        } else if link.characteristic(BleUuids.ftmsService, BleUuids.ftmsTreadmillData) != nil {
+            treadmillReason = "reason_ftms_2acd"
+        }
+        if let reason = treadmillReason {
+            resolveFamily(.treadmill, reason)
+            return
+        }
+        let boxReportsType = link.hasService(BleUuids.v2Service) || link.hasService(BleUuids.v1ServiceFFE0)
+        if kind != .ftms && kind != .huanTong {
+            logRes("log_gate_pending")
+        } else if boxReportsType {
+            // A protocol forced onto a 2.0 / 1.0 box: only the box can say it is not a treadmill.
+            logRes("log_gate_pending_forced", L(kind.labelKey))
+        } else {
+            resolveFamily(.unknown, "reason_no_type_report")
         }
     }
 
@@ -287,7 +336,13 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     }
 
     func onNotify(_ characteristic: CBUUID, _ value: [UInt8]) {
-        if verboseNotify { logRes("log_notify", characteristic.shortName, value.hex) }
+        if verboseNotify {
+            logRes("log_notify", characteristic.shortName, value.hex)
+        } else {
+            let n = (frameCounts[characteristic] ?? 0) + 1
+            frameCounts[characteristic] = n
+            if n <= Self.firstFrames { logRes("log_first_frame", characteristic.shortName, n, value.hex) }
+        }
         machineProtocol?.onNotify(characteristic, value)
     }
 
@@ -296,6 +351,11 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     // ------------------------------------------------------------------ control
 
     func setResistance(_ level: Int) {
+        // Treadmills and rowers: the UI has no resistance control; this is the second line of defence.
+        guard state.resistanceControllable else {
+            logRes("log_resistance_not_sent", L(state.family.labelKey))
+            return
+        }
         let clamped = min(max(level, state.resistanceMin), state.resistanceMax)
         update { $0.targetResistance = clamped }
         settings.lastResistance = clamped
@@ -307,6 +367,7 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     }
 
     private func sendResistanceNow(_ level: Int) {
+        guard state.resistanceControllable else { return }
         guard let p = machineProtocol else {
             logRes("log_level_pending", level)
             restoreResistanceAfterConnect = true
@@ -319,6 +380,28 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     }
 
     func clearLogs() { logs = [] }
+
+    /// What "Copy log" puts on the pasteboard: a summary a volunteer can post as is (req 8.1),
+    /// then the log lines.
+    func logForSharing() -> String {
+        let st = state
+        let unknown = "?"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? unknown
+        let device = UIDevice.current
+        let platform = "\(device.systemName) \(device.systemVersion), \(device.model)"
+        let summary = [
+            L("logsum_title"),
+            L("logsum_app", L("app_name"), version),
+            L("logsum_platform", platform),
+            L("logsum_device", st.deviceName ?? unknown, st.deviceAddress ?? unknown),
+            L("logsum_services", discoveredServices.isEmpty ? unknown : discoveredServices.joined(separator: ", ")),
+            L("logsum_protocol", st.protocolKind.map { L($0.labelKey) } ?? unknown),
+            L("logsum_family", L(st.family.labelKey), L(st.readOnly ? "logsum_read_only" : "logsum_controllable")),
+            L("logsum_type", st.machineType.map { String($0) } ?? unknown, st.subType.map { String($0) } ?? unknown),
+            L("logsum_v2", st.v2UploadMode.map { String($0) } ?? unknown, st.v2MachineType ?? unknown),
+        ]
+        return (summary + [""] + logs).joined(separator: "\n")
+    }
 
     // ------------------------------------------------------------------ ProtocolHost
 
@@ -347,6 +430,26 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     }
 
     func cancel(_ item: DispatchWorkItem) { item.cancel() }
+
+    func resolveFamily(_ family: MachineFamily, _ reasonKey: String) {
+        let demo = machineProtocol is DemoMachine
+        if family == .treadmill {
+            let already = state.readOnly && (demo || link.gateState == .closed)
+            if !demo { link.closeGate() }
+            pendingResistanceSend?.cancel()
+            restoreResistanceAfterConnect = false
+            update { $0.readOnly = true }
+            if !demo, let address = state.deviceAddress { settings.rememberTreadmill(address) }
+            if !already { logRes("log_gate_closed", L(reasonKey)) }
+            return
+        }
+        // One-way: once a treadmill, always a treadmill for this connection.
+        if state.readOnly || demo { return }
+        if link.gateState == .pending {
+            let released = link.openGate()
+            logRes("log_gate_open", L(family.labelKey), L(reasonKey), released)
+        }
+    }
 
     // ------------------------------------------------------------------ helpers
 

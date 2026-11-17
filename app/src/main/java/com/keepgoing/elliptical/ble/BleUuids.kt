@@ -25,7 +25,8 @@ object BleUuids {
     val V2_DEGREE = uuid16("8804")
     val V2_MAGNET = uuid16("8805")             // read: [0] number of magnets (for RPM)
     val V2_RESISTANCE_RANGE = uuid16("8806")   // read: [0] r/w mode code, [1] min, [2] max
-    val V2_MACHINE_STATE = uuid16("880e")      // notify: 0 stop / 1 run / 2 pause
+    val V2_MACHINE_STATE = uuid16("880e")      // notify: 0 stop / 1 run / 2 pause; treadmill [1]==2 emergency stop
+    val V2_TREADMILL_SIGNAL = uuid16("8814")   // notify (treadmill): u16be step interval, steps/min = 30000 / x
     val V2_CONTROL = uuid16("880f")            // write: control instructions
     val V2_INTERVAL = uuid16("8811")           // notify: u16be revolution interval (ms)
     val V2_RESISTANCE_GEAR = uuid16("8812")    // read/notify: [0] current resistance

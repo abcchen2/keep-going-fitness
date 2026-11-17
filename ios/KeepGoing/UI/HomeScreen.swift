@@ -6,6 +6,7 @@ import UIKit
 struct HomeScreen: View {
     @EnvironmentObject private var controller: EllipticalController
     @EnvironmentObject private var workout: WorkoutTracker
+    @State private var pickDemo = false
 
     var body: some View {
         let state = controller.state
@@ -59,7 +60,7 @@ struct HomeScreen: View {
                         }
                         .padding(.top, 12)
                     }
-                    Button { controller.startDemo() } label: {
+                    Button { pickDemo = true } label: {
                         Text(L("home_demo_link"))
                             .font(.system(size: 15))
                             .foregroundColor(Theme.accent)
@@ -67,6 +68,13 @@ struct HomeScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
+                    // Demo mode for each family; the elliptical comes first, as before (req 7.1).
+                    .confirmationDialog(L("home_demo_title"), isPresented: $pickDemo, titleVisibility: .visible) {
+                        ForEach([MachineFamily.elliptical, .bike, .rower, .treadmill], id: \.self) { family in
+                            Button(L(family.labelKey)) { controller.startDemo(family) }
+                        }
+                        Button(L("action_close"), role: .cancel) {}
+                    }
                     Spacer(minLength: 24)
                     Tips()
                 }

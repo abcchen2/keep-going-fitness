@@ -28,7 +28,10 @@ final class FtmsProtocol: MachineProtocol {
     override func start() {
         let svc = BleUuids.ftmsService
         controlPoint = link.characteristic(svc, BleUuids.ftmsControlPoint)
-        if let cp = controlPoint {
+        if host.state.readOnly {
+            // Treadmill: the control point is never touched, not even Request Control (req 1.2).
+            logRes("log_ftms_read_only")
+        } else if let cp = controlPoint {
             // The official app never subscribes to the control point. Spec-compliant machines
             // require it before accepting writes; Mobi machines do not care.
             if cp.properties.contains(.indicate) { link.enableNotify(cp) }
@@ -50,20 +53,61 @@ final class FtmsProtocol: MachineProtocol {
                 self.onResistanceRange(v)
             }
         }
-        for id in [BleUuids.ftmsCrossTrainerData, BleUuids.ftmsIndoorBikeData, BleUuids.ftmsTrainingStatus, BleUuids.ftmsStatus] {
+        for id in [BleUuids.ftmsCrossTrainerData, BleUuids.ftmsIndoorBikeData, BleUuids.ftmsRowerData,
+                   BleUuids.ftmsTreadmillData, BleUuids.ftmsTrainingStatus, BleUuids.ftmsStatus] {
             guard let ch = link.characteristic(svc, id) else { continue }
             if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
                 link.enableNotify(ch)
             }
         }
         setupStandardServices()
-        let elliptical = link.characteristic(svc, BleUuids.ftmsCrossTrainerData) != nil
-        reportMachineType(elliptical ? ResistanceTables.typeElliptical : ResistanceTables.typeBike, nil)
+        // Until the first data notification says otherwise, guess from the data characteristics
+        // offered, in the order 0x2ACD > 0x2ACE > 0x2AD1 > 0x2AD2 (the controller already closed
+        // the gate when 0x2ACD exists).
+        let guess: MachineFamily
+        if link.characteristic(svc, BleUuids.ftmsTreadmillData) != nil {
+            guess = .treadmill
+        } else if link.characteristic(svc, BleUuids.ftmsCrossTrainerData) != nil {
+            guess = .elliptical
+        } else if link.characteristic(svc, BleUuids.ftmsRowerData) != nil {
+            guess = .rower
+        } else if link.characteristic(svc, BleUuids.ftmsIndoorBikeData) != nil {
+            guess = .bike
+        } else {
+            guess = .unknown
+        }
+        if let code = guess.typeCode { reportMachineType(code, nil) }
+        let desc = Self.describe(guess)
         host.update {
             $0.controlReady = true
-            if $0.machineDescription == nil {
-                $0.machineDescription = UiText(elliptical ? "ftms_desc_elliptical" : "ftms_desc_generic")
-            }
+            if $0.machineDescription == nil { $0.machineDescription = UiText(desc) }
+        }
+    }
+
+    private var familyFromData = false
+
+    /// The first data notification decides the family (req 2.1); a 0x2ACD one closes the gate.
+    private func onDataFamily(_ family: MachineFamily) {
+        if familyFromData { return }
+        familyFromData = true
+        if host.state.machineType != family.typeCode {
+            if let code = family.typeCode { reportMachineType(code, nil) }
+            let desc = Self.describe(family)
+            host.update { $0.machineDescription = UiText(desc) }
+            logRes("log_ftms_family", L(family.labelKey))
+        }
+        if family == .treadmill && !host.state.readOnly {
+            host.resolveFamily(.treadmill, "reason_ftms_2acd")
+        }
+    }
+
+    private static func describe(_ family: MachineFamily) -> String {
+        switch family {
+        case .elliptical: return "ftms_desc_elliptical"
+        case .bike: return "ftms_desc_bike"
+        case .rower: return "ftms_desc_rower"
+        case .treadmill: return "ftms_desc_treadmill"
+        case .unknown: return "ftms_desc_generic"
         }
     }
 
@@ -133,8 +177,18 @@ final class FtmsProtocol: MachineProtocol {
         if handleStandardNotify(ch, value) || value.isEmpty { return }
         switch ch {
         case BleUuids.ftmsControlPoint: onControlResponse(value)
-        case BleUuids.ftmsCrossTrainerData: parseCrossTrainer(value)
-        case BleUuids.ftmsIndoorBikeData: parseIndoorBike(value)
+        case BleUuids.ftmsCrossTrainerData:
+            onDataFamily(.elliptical)
+            parseCrossTrainer(value)
+        case BleUuids.ftmsIndoorBikeData:
+            onDataFamily(.bike)
+            parseIndoorBike(value)
+        case BleUuids.ftmsRowerData:
+            onDataFamily(.rower)
+            parseRower(value)
+        case BleUuids.ftmsTreadmillData:
+            onDataFamily(.treadmill)
+            parseTreadmill(value)
         case BleUuids.ftmsStatus: onMachineStatus(value)
         case BleUuids.ftmsTrainingStatus:
             if value.count >= 2 { logRes("log_ftms_training_status", Int(value[1])) }
@@ -180,70 +234,11 @@ final class FtmsProtocol: MachineProtocol {
         }
     }
 
-    // ------------------------------------------------------------- data parsing
-
-    private struct Part {
-        let size: Int
-        let signed: Bool
-        let resolution: Double
-        let key: String?
-    }
-
-    private struct Field {
-        let bit: Int
-        let inverted: Bool
-        let parts: [Part]
-        var size: Int { parts.reduce(0) { $0 + $1.size } }
-    }
-
-    private static func p(_ size: Int, _ key: String? = nil, res: Double = 1.0, signed: Bool = false) -> Part {
-        Part(size: size, signed: signed, resolution: res, key: key)
-    }
-
-    private static let crossTrainerFields: [Field] = [
-        Field(bit: 0, inverted: true, parts: [p(2, "speed", res: 0.01)]),
-        Field(bit: 1, inverted: false, parts: [p(2)]),
-        Field(bit: 2, inverted: false, parts: [p(3, "distance")]),
-        Field(bit: 3, inverted: false, parts: [p(2, "cadence"), p(2)]),
-        Field(bit: 4, inverted: false, parts: [p(2)]),
-        Field(bit: 5, inverted: false, parts: [p(2), p(2)]),
-        Field(bit: 6, inverted: false, parts: [p(2, signed: true), p(2, signed: true)]),
-        Field(bit: 7, inverted: false, parts: [p(2, "resistance", res: 0.1, signed: true)]),
-        Field(bit: 8, inverted: false, parts: [p(2, signed: true)]),
-        Field(bit: 9, inverted: false, parts: [p(2, signed: true)]),
-        Field(bit: 10, inverted: false, parts: [p(2, "energy"), p(2), p(1)]),
-        Field(bit: 11, inverted: false, parts: [p(1, "hr")]),
-        Field(bit: 12, inverted: false, parts: [p(1)]),
-        Field(bit: 13, inverted: false, parts: [p(2, "elapsed")]),
-        Field(bit: 14, inverted: false, parts: [p(2)]),
-    ]
-
-    private static let indoorBikeFields: [Field] = [
-        Field(bit: 0, inverted: true, parts: [p(2, "speed", res: 0.01)]),
-        Field(bit: 1, inverted: false, parts: [p(2)]),
-        Field(bit: 2, inverted: false, parts: [p(2, "cadence", res: 0.5)]),
-        Field(bit: 3, inverted: false, parts: [p(2)]),
-        Field(bit: 4, inverted: false, parts: [p(3, "distance")]),
-        Field(bit: 5, inverted: false, parts: [p(2, "resistance", res: 1.0, signed: true)]),
-        Field(bit: 6, inverted: false, parts: [p(2, signed: true)]),
-        Field(bit: 7, inverted: false, parts: [p(2, signed: true)]),
-        Field(bit: 8, inverted: false, parts: [p(2, "energy"), p(2), p(1)]),
-        Field(bit: 9, inverted: false, parts: [p(1, "hr")]),
-        Field(bit: 10, inverted: false, parts: [p(1)]),
-        Field(bit: 11, inverted: false, parts: [p(2, "elapsed")]),
-        Field(bit: 12, inverted: false, parts: [p(2)]),
-    ]
-
-    private func present(_ fields: [Field], _ flags: Int) -> [Field] {
-        fields.filter { f in
-            let set = (flags >> f.bit) & 1 == 1
-            return f.inverted ? !set : set
-        }
-    }
+    // ------------------------------------------------------------- data parsing (tables in FtmsData)
 
     private func parseCrossTrainer(_ v: [UInt8]) {
         guard v.count >= 2 else { return }
-        let fields = present(Self.crossTrainerFields, v.u16le(0))
+        let fields = FtmsData.present(FtmsData.crossTrainer, v.u16le(0))
         let body = fields.reduce(0) { $0 + $1.size }
         let size: Int
         if v.count == 2 + body {
@@ -257,44 +252,53 @@ final class FtmsProtocol: MachineProtocol {
             logRes("log_ftms_flag_size", size)
             crossTrainerFlagSize = size
         }
-        applyValues(decode(v, size, fields))
+        applyValues(FtmsData.decode(v, size, fields))
     }
 
     private func parseIndoorBike(_ v: [UInt8]) {
-        guard v.count >= 2 else { return }
-        applyValues(decode(v, 2, present(Self.indoorBikeFields, v.u16le(0))))
+        guard v.count >= 2 else {
+            logRejected(BleUuids.ftmsIndoorBikeData, v)
+            return
+        }
+        applyValues(FtmsData.parse(v, FtmsData.indoorBike))
     }
 
-    private func decode(_ v: [UInt8], _ flagSize: Int, _ fields: [Field]) -> [String: Double] {
-        var out: [String: Double] = [:]
-        var offset = flagSize
-        outer: for f in fields {
-            for part in f.parts {
-                if offset + part.size > v.count { break outer }
-                let raw: Int
-                switch part.size {
-                case 1: raw = part.signed ? Int(Int8(bitPattern: v[offset])) : Int(v[offset])
-                case 2: raw = part.signed ? v.s16le(offset) : v.u16le(offset)
-                case 3: raw = v.u24le(offset)
-                default: raw = 0
-                }
-                if let key = part.key { out[key] = Double(raw) * part.resolution }
-                offset += part.size
-            }
+    private func parseRower(_ v: [UInt8]) {
+        guard v.count >= 2 else {
+            logRejected(BleUuids.ftmsRowerData, v)
+            return
         }
-        return out
+        let m = FtmsData.parse(v, FtmsData.rower)
+        applySportData(SportData(
+            strokeRate: m["strokeRate"], distanceM: m["distance"], kcal: energy(m),
+            strokes: m["strokes"], heartRate: m["hr"].map { Int($0) }
+        ))
+    }
+
+    private func parseTreadmill(_ v: [UInt8]) {
+        guard v.count >= 2 else {
+            logRejected(BleUuids.ftmsTreadmillData, v)
+            return
+        }
+        let m = FtmsData.parse(v, FtmsData.treadmill)
+        applySportData(SportData(
+            speedKmh: m["speed"], distanceM: m["distance"], kcal: energy(m),
+            incline: m["incline"], heartRate: m["hr"].map { Int($0) }
+        ))
+    }
+
+    /// Total energy; 0xFFFF means "not available" in FTMS.
+    private func energy(_ m: [String: Double]) -> Double? {
+        guard let e = m["energy"], e < 65535 else { return nil }
+        return e
     }
 
     private func applyValues(_ m: [String: Double]) {
         if let r = m["resistance"] { reportResistance(Int(r.rounded())) }
-        if let c = m["cadence"] { reportRpm(c) }
-        if let hr = m["hr"] { reportHeartRate(Int(hr)) }
         // Total distance / total energy are running counters; WorkoutTracker uses the increments.
-        host.update { s in
-            if let speed = m["speed"] { s.deviceSpeedKmh = speed }
-            if let distance = m["distance"] { s.deviceDistanceM = distance }
-            // 0xFFFF means "not available" in FTMS.
-            if let energy = m["energy"], energy < 65535 { s.deviceCalories = energy }
-        }
+        applySportData(SportData(
+            cadence: m["cadence"], speedKmh: m["speed"], distanceM: m["distance"], kcal: energy(m),
+            heartRate: m["hr"].map { Int($0) }
+        ))
     }
 }

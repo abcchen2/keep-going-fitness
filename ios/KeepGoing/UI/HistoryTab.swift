@@ -41,8 +41,19 @@ struct HistoryRow: View {
         }
     }
 
+    /// Machine family first, then the family's movement average (req 6.4).
     private var details: String {
-        var parts = [L("stat_avg_rpm", record.avgRpm), L("stat_avg_resistance", record.avgResistance)]
+        var parts = [L(record.family.labelKey)]
+        switch record.family {
+        case .rower:
+            if let strokes = record.strokes { parts.append(L("stat_strokes", strokes)) }
+            parts.append(L("stat_avg_spm", record.avgRpm))
+        case .treadmill:
+            parts.append(L("stat_avg_speed", record.avgRpm))
+        default:
+            parts.append(L("stat_avg_rpm", record.avgRpm))
+            parts.append(L("stat_avg_resistance", record.avgResistance))
+        }
         if let hr = record.avgHeartRate { parts.append(L("stat_avg_hr", hr)) }
         if let hr = record.maxHeartRate { parts.append(L("stat_max_hr", hr)) }
         return parts.joined(separator: " · ")

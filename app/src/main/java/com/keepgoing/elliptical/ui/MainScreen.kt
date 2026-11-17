@@ -62,6 +62,7 @@ import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.CalorieAlgorithm
 import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.FtmsResistanceEncoding
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.ProtocolChoice
 import com.keepgoing.elliptical.model.WorkoutRecord
 import com.keepgoing.elliptical.model.WorkoutStatus
@@ -148,7 +149,7 @@ fun MainScreen(controller: EllipticalController, withBluetooth: (() -> Unit) -> 
                 onStopScan = { controller.stopScan() },
                 onConnect = { d -> withBluetooth { controller.connect(d.address, d.name) } },
                 // Demo mode needs no Bluetooth permission (spec demo-mode, req 1.2).
-                onDemo = { controller.startDemo() },
+                onDemo = { controller.startDemo(it) },
                 onFinishWorkout = { controller.workout.finish() },
             )
             Tab.HISTORY -> TabColumn(modifier, historyList) {
@@ -233,13 +234,25 @@ private fun HistoryRow(r: WorkoutRecord) {
             fontWeight = FontWeight.Medium,
             style = TabularNumbers,
         )
-        Text(
-            listOfNotNull(
+        // Machine family first, then the family's movement average (req 6.4).
+        val movement = when (r.family) {
+            MachineFamily.ROWER -> listOfNotNull(
+                r.strokes?.let { stringResource(R.string.stat_strokes, it) },
+                stringResource(R.string.stat_avg_spm, r.avgRpm),
+            )
+            MachineFamily.TREADMILL -> listOf(stringResource(R.string.stat_avg_speed, r.avgRpm))
+            else -> listOf(
                 stringResource(R.string.stat_avg_rpm, r.avgRpm),
                 stringResource(R.string.stat_avg_resistance, r.avgResistance),
-                r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
-                r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
-            ).joinToString(" · "),
+            )
+        }
+        Text(
+            (
+                listOf(stringResource(r.family.labelRes)) + movement + listOfNotNull(
+                    r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
+                    r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
+                )
+                ).joinToString(" · "),
             fontSize = 13.sp,
             color = Palette.textSecondary,
         )
@@ -354,7 +367,7 @@ private fun DebugCard(controller: EllipticalController, logs: List<String>, conn
             TextButton(onClick = { expanded = !expanded }) {
                 Text(if (expanded) stringResource(R.string.action_collapse) else stringResource(R.string.action_expand))
             }
-            TextButton(onClick = { clipboard.setText(AnnotatedString(logs.joinToString("\n"))) }) {
+            TextButton(onClick = { clipboard.setText(AnnotatedString(controller.logForSharing())) }) {
                 Text(stringResource(R.string.action_copy_log))
             }
             TextButton(onClick = { controller.clearLogs() }) { Text(stringResource(R.string.action_clear)) }

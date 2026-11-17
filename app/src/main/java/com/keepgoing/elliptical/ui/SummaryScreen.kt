@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keepgoing.elliptical.R
+import com.keepgoing.elliptical.model.DataSource
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.WorkoutStats
 
 /**
@@ -98,17 +100,33 @@ internal fun SummaryScreen(stats: WorkoutStats, minRecordSec: Int, onSave: () ->
 @Composable
 private fun SummaryMetrics(stats: WorkoutStats) {
     val (distance, distanceUnit) = distanceParts(stats.distanceM)
-    MetricGrid(
-        listOf(
-            Triple(stringResource(R.string.metric_distance), distance, distanceUnit),
-            Triple(stringResource(R.string.metric_calories), "%.1f".format(stats.calories), stringResource(R.string.unit_kcal)),
+    val totals = listOf(
+        Triple(stringResource(R.string.metric_distance), distance.takeIf { stats.distanceSource != DataSource.NOT_REPORTED }, distanceUnit),
+        Triple(
+            stringResource(R.string.metric_calories),
+            "%.1f".format(stats.calories).takeIf { stats.calorieSource != DataSource.NOT_REPORTED },
+            stringResource(R.string.unit_kcal),
+        ),
+    )
+    // Average movement signal and resistance per family (avg resistance only where the app sets it).
+    val family = when (stats.family) {
+        MachineFamily.ROWER -> listOf(
+            Triple(stringResource(R.string.metric_avg_stroke_rate), "%.0f".format(stats.avgRpm), stringResource(R.string.unit_spm)),
+            Triple(stringResource(R.string.metric_strokes), stats.strokes.toString(), null),
+        )
+        MachineFamily.TREADMILL -> listOf(
+            Triple(stringResource(R.string.metric_avg_speed), "%.1f".format(stats.avgRpm), stringResource(R.string.unit_kmh)),
+        )
+        else -> listOf(
             Triple(stringResource(R.string.metric_avg_cadence), "%.0f".format(stats.avgRpm), stringResource(R.string.unit_rpm)),
             Triple(stringResource(R.string.metric_avg_resistance), "%.1f".format(stats.avgResistance), null),
-            Triple(stringResource(R.string.metric_avg_hr), stats.avgHeartRate?.toString(), stringResource(R.string.unit_bpm)),
-            Triple(stringResource(R.string.metric_max_hr), stats.maxHeartRate?.toString(), stringResource(R.string.unit_bpm)),
-        ),
-        columns = 2,
+        )
+    }
+    val heart = listOf(
+        Triple(stringResource(R.string.metric_avg_hr), stats.avgHeartRate?.toString(), stringResource(R.string.unit_bpm)),
+        Triple(stringResource(R.string.metric_max_hr), stats.maxHeartRate?.toString(), stringResource(R.string.unit_bpm)),
     )
+    MetricGrid(totals + family + heart, columns = 2)
 }
 
 /** "Distance and calories: official formula" when both share a source, else both sources. */

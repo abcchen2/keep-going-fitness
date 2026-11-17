@@ -65,6 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.ConnectionPhase
+import com.keepgoing.elliptical.model.DataSource
+import com.keepgoing.elliptical.model.MachineError
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.WorkoutStats
@@ -99,12 +102,20 @@ internal fun WorkoutScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Timer(stats)
+            MachineNotices(state)
             DarkCard(padding = 16.dp) { LiveMetrics(stats, state) }
             if (state.protocol == ProtocolKind.DEMO) {
                 DemoRow(demoPedalling, onDemoPedalling)
             }
-            ResistanceCard(state, onSetResistance)
-            ResistanceHints(state)
+            when {
+                // Treadmills: no resistance control at all, only the read-only notice (req 1.6).
+                state.readOnly -> ReadOnlyNotice()
+                state.family == MachineFamily.ROWER -> Hint(stringResource(R.string.workout_rower_note))
+                else -> {
+                    ResistanceCard(state, onSetResistance)
+                    ResistanceHints(state)
+                }
+            }
             Spacer(Modifier.height(4.dp))
         }
         Spacer(Modifier.height(12.dp))
@@ -181,23 +192,83 @@ private fun Timer(stats: WorkoutStats) {
     }
 }
 
+/** Six live numbers; which six depends on the machine family (req 2.3, 4, 5.6). */
 @Composable
 private fun LiveMetrics(stats: WorkoutStats, state: MachineState) {
     val now = android.os.SystemClock.elapsedRealtime()
-    val liveRpm = state.rpm?.takeIf { it > 0 && now - state.rpmUpdatedAt <= 5000 }
-    val liveHr = state.heartRate
+    fun fresh(value: Double?, at: Long) = value?.takeIf { it > 0 && now - at <= 5000 }
     val (distance, distanceUnit) = distanceParts(stats.distanceM)
-    MetricGrid(
-        listOf(
-            Triple(stringResource(R.string.metric_distance), distance, distanceUnit),
-            Triple(stringResource(R.string.metric_calories), "%.1f".format(stats.calories), stringResource(R.string.unit_kcal)),
-            Triple(stringResource(R.string.metric_speed), "%.1f".format(stats.speedKmh), stringResource(R.string.unit_kmh)),
-            Triple(stringResource(R.string.metric_cadence), liveRpm?.let { "%.0f".format(it) } ?: "0", stringResource(R.string.unit_rpm)),
-            Triple(stringResource(R.string.metric_burn_rate), "%.1f".format(stats.kcalPerMin), stringResource(R.string.unit_kcal_per_min)),
-            Triple(stringResource(R.string.metric_heart_rate), liveHr?.toString(), stringResource(R.string.unit_bpm)),
-        ),
-        columns = 3,
+    val distanceCell = Triple(
+        stringResource(R.string.metric_distance),
+        distance.takeIf { stats.distanceSource != DataSource.NOT_REPORTED },
+        distanceUnit,
     )
+    val caloriesCell = Triple(
+        stringResource(R.string.metric_calories),
+        "%.1f".format(stats.calories).takeIf { stats.calorieSource != DataSource.NOT_REPORTED },
+        stringResource(R.string.unit_kcal),
+    )
+    val burnCell = Triple(
+        stringResource(R.string.metric_burn_rate),
+        "%.1f".format(stats.kcalPerMin).takeIf { stats.calorieSource != DataSource.NOT_REPORTED },
+        stringResource(R.string.unit_kcal_per_min),
+    )
+    val hrCell = Triple(stringResource(R.string.metric_heart_rate), state.heartRate?.toString(), stringResource(R.string.unit_bpm))
+    val cells = when (state.family) {
+        MachineFamily.ROWER -> listOf(
+            distanceCell,
+            caloriesCell,
+            Triple(
+                stringResource(R.string.metric_stroke_rate),
+                fresh(state.strokeRate, state.strokeRateUpdatedAt)?.let { "%.0f".format(it) } ?: "0",
+                stringResource(R.string.unit_spm),
+            ),
+            Triple(stringResource(R.string.metric_strokes), stats.strokes.toString(), null),
+            burnCell,
+            hrCell,
+        )
+        MachineFamily.TREADMILL -> listOf(
+            distanceCell,
+            caloriesCell,
+            Triple(stringResource(R.string.metric_speed), "%.1f".format(stats.speedKmh), stringResource(R.string.unit_kmh)),
+            Triple(stringResource(R.string.metric_incline), state.incline?.let { "%.0f".format(it) }, stringResource(R.string.unit_percent)),
+            Triple(stringResource(R.string.metric_step_rate), state.stepRate?.let { "%.0f".format(it) }, stringResource(R.string.unit_steps_per_min)),
+            hrCell,
+        )
+        else -> listOf(
+            distanceCell,
+            caloriesCell,
+            Triple(stringResource(R.string.metric_speed), "%.1f".format(stats.speedKmh), stringResource(R.string.unit_kmh)),
+            Triple(
+                stringResource(R.string.metric_cadence),
+                fresh(state.rpm, state.rpmUpdatedAt)?.let { "%.0f".format(it) } ?: "0",
+                stringResource(R.string.unit_rpm),
+            ),
+            burnCell,
+            hrCell,
+        )
+    }
+    MetricGrid(cells, columns = 3)
+}
+
+/** Shown instead of the resistance card for treadmills (req 1.6). */
+@Composable
+private fun ReadOnlyNotice() {
+    DarkCard(padding = 16.dp) {
+        Text(stringResource(R.string.workout_read_only_title), color = Palette.warning, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Hint(stringResource(R.string.workout_read_only), color = Palette.text)
+    }
+}
+
+/** Emergency stop, machine error codes and "not supported yet" data. */
+@Composable
+private fun MachineNotices(state: MachineState) {
+    when (val e = state.machineError) {
+        MachineError.EmergencyStop -> Hint(stringResource(R.string.workout_emergency_stop), color = Palette.error)
+        is MachineError.Code -> Hint(stringResource(R.string.workout_machine_error, e.code), color = Palette.error)
+        null -> Unit
+    }
+    if (state.unsupportedData) Hint(stringResource(R.string.workout_unsupported), color = Palette.warning)
 }
 
 @Composable
@@ -407,9 +478,13 @@ private fun DeviceDetailsDialog(state: MachineState, stats: WorkoutStats, onDism
             state.battery?.takeIf { it > 0 }?.let { stringResource(R.string.label_battery, it) },
         )
         if (extra.isNotEmpty()) add(extra.joinToString(" · "))
-        val range = stringResource(R.string.label_range, state.resistanceMin, state.resistanceMax, stringResource(state.resistanceRangeSource))
-        add(state.resistanceMode?.let { stringResource(R.string.label_range_mode, range, stringResource(ResistanceTables.modeText(it))) } ?: range)
-        add(stringResource(R.string.label_machine_feedback, state.reportedResistance?.toString() ?: "—"))
+        if (state.resistanceControllable) {
+            val range = stringResource(R.string.label_range, state.resistanceMin, state.resistanceMax, stringResource(state.resistanceRangeSource))
+            add(state.resistanceMode?.let { stringResource(R.string.label_range_mode, range, stringResource(ResistanceTables.modeText(it))) } ?: range)
+            add(stringResource(R.string.label_machine_feedback, state.reportedResistance?.toString() ?: "—"))
+        } else if (state.readOnly) {
+            add(stringResource(R.string.workout_read_only_title))
+        }
         state.machineRunState?.let { add(stringResource(R.string.label_machine_state, stringResource(it))) }
         add(stringResource(R.string.label_sources, stringResource(stats.distanceSource.labelRes), stringResource(stats.calorieSource.labelRes)))
     }
