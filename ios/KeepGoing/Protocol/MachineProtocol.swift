@@ -82,13 +82,14 @@ class MachineProtocol {
         }
     }
 
+    /// Machine heart rate (hand grips, 0x2A37 or the FTMS data field). Like the official app
+    /// (4.5.17 `mobi/device/heart/HeartRateRecord.java` + `HeartRateMachineInterceptor`), the last
+    /// reading stays valid until the machine reports 0 / an implausible value (no hand contact)
+    /// or the link drops. There is no freshness timeout: grip readings can be more than 5 s
+    /// apart while the user is still holding on.
     func reportHeartRate(_ hr: Int) {
-        guard (30...250).contains(hr) else { return }
-        let now = monotonicMs()
-        host.update {
-            $0.heartRate = hr
-            $0.heartRateUpdatedAt = now
-        }
+        let value: Int? = (30...250).contains(hr) ? hr : nil
+        host.update { $0.heartRate = value }
     }
 
     func reportMachineType(_ type: Int, _ subType: Int?) {

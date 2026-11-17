@@ -91,8 +91,16 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
         }
     }
 
+    /**
+     * Machine heart rate (hand grips, 0x2A37 or the FTMS data field). Like the official app
+     * (4.5.17 `mobi/device/heart/HeartRateRecord.java` + `HeartRateMachineInterceptor`), the last
+     * reading stays valid until the machine reports 0 / an implausible value (no hand contact)
+     * or the link drops. There is no freshness timeout: grip readings can be more than 5 s
+     * apart while the user is still holding on.
+     */
     protected fun reportHeartRate(hr: Int) {
-        if (hr in 30..250) host.update { it.copy(heartRate = hr, heartRateUpdatedAt = SystemClock.elapsedRealtime()) }
+        val value = hr.takeIf { it in 30..250 }
+        host.update { it.copy(heartRate = value) }
     }
 
     protected fun reportMachineType(type: Int, subType: Int?) {

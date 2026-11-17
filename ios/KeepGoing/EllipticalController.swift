@@ -197,6 +197,7 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         update {
             $0.phase = .idle
             $0.controlReady = false
+            $0.heartRate = nil
         }
     }
 
@@ -257,7 +258,11 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         machineProtocol = nil
         let wasReady = state.phase == .ready
         logRes(userRequested ? "log_disconnected_user" : "log_disconnected", status)
-        update { $0.controlReady = false }
+        // The heart rate is held between readings, so drop it with the link.
+        update {
+            $0.controlReady = false
+            $0.heartRate = nil
+        }
         guard !userRequested, targetAddress != nil else {
             setPhase(.idle)
             return

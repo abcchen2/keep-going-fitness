@@ -219,7 +219,7 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         if (link.isConnected || _state.value.phase != ConnectionPhase.IDLE) {
             link.disconnect()
         }
-        _state.update { it.copy(phase = ConnectionPhase.IDLE, controlReady = false) }
+        _state.update { it.copy(phase = ConnectionPhase.IDLE, controlReady = false, heartRate = null) }
     }
 
     override fun onLinkConnected() {
@@ -267,7 +267,8 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         protocol = null
         val wasReady = _state.value.phase == ConnectionPhase.READY
         logRes(if (userRequested) R.string.log_disconnected_user else R.string.log_disconnected, status)
-        _state.update { it.copy(controlReady = false) }
+        // The heart rate is held between readings, so drop it with the link.
+        _state.update { it.copy(controlReady = false, heartRate = null) }
         val addr = targetAddress
         if (userRequested || addr == null) {
             setPhase(ConnectionPhase.IDLE)

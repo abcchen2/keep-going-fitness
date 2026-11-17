@@ -43,5 +43,5 @@ cadence and averages, with an honest source label and a local history.
 
 #### Acceptance Criteria
 
-1. The system SHALL show live heart rate from 0x180D/FTMS when younger than 5 s.
+1. The system SHALL show the last heart rate from 0x180D/FTMS until the machine reports 0 (no hand contact) or the link drops, like the official app (no freshness timeout).
 2. The system SHALL compute time-weighted average cadence, average resistance, average and max heart rate over running time.

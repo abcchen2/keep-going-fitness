@@ -199,6 +199,10 @@ What this app does (`workout/WorkoutTracker.kt`, `workout/CalorieModel.kt`):
 
 - Accumulates only in one 1 Hz loop from real elapsed time, catching up at most 2 s per tick.
 - Cadence older than 5 s counts as 0.
+- Heart rate (0x2A37, FTMS heart-rate field) is held until the machine sends 0 or a value outside
+  30–250 (no hand contact) or the link drops. No timeout, same as the official app, which keeps
+  the last machine value and re-reads it every second (4.5.17 `mobi/device/heart/HeartRateRecord.java`,
+  `HeartRateMachineInterceptor.java`; 0 is posted by `BaseHandler.postHeartData` and `FtmsHandler`).
 - Machine totals contribute only their per-second increase; counter resets and single garbage
   frames are handled; if the machine field stays at 0 the formula is used instead.
 - Burn rate capped at 20 kcal/min.

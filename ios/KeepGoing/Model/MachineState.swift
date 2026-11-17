@@ -97,8 +97,8 @@ struct MachineState {
     /// that may start non-zero or reset; the workout tracker only uses their per-second increments.
     var deviceDistanceM: Double?
     var deviceCalories: Double?
+    /// Last machine heart rate; nil = no hand contact / no sensor. Kept until the machine reports 0.
     var heartRate: Int?
-    var heartRateUpdatedAt: Int64 = 0
     var battery: Int?
     /// String key.
     var machineRunState: String?
@@ -162,6 +162,8 @@ struct WorkoutStats {
     var maxHeartRate: Int?
     /// Current calorie burn rate (kcal/min), shown so an unrealistic value is easy to spot.
     var kcalPerMin = 0.0
+    /// True once a FINISHED workout has been written to the history (long enough to keep).
+    var recorded = false
 }
 
 struct WorkoutRecord {

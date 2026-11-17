@@ -78,8 +78,8 @@ data class MachineState(
      */
     val deviceDistanceM: Double? = null,
     val deviceCalories: Double? = null,
+    /** Last machine heart rate; null = no hand contact / no sensor. Kept until the machine reports 0. */
     val heartRate: Int? = null,
-    val heartRateUpdatedAt: Long = 0,
     val battery: Int? = null,
     @StringRes val machineRunState: Int? = null,
     val modelNumber: String? = null,
@@ -137,6 +137,8 @@ data class WorkoutStats(
     val maxHeartRate: Int? = null,
     /** Current calorie burn rate (kcal/min), shown so an unrealistic value is easy to spot. */
     val kcalPerMin: Double = 0.0,
+    /** True once a FINISHED workout has been written to the history (long enough to keep). */
+    val recorded: Boolean = false,
 )
 
 data class WorkoutRecord(

@@ -178,6 +178,7 @@ FFF2 ← 20 C1 LV 00 CS        CS = (0x20 + 0xC1 + LV) & 0xFF
 
 - 只在一个 1 Hz 循环里，按实际经过的时间累加，单次最多补 2 秒。
 - 踏频超过 5 秒没更新就当作 0。
+- 心率（0x2A37、FTMS 数据里的心率字段）一直保留最后一次的值，直到机器发来 0 或 30–250 以外的值（手离开握把）或断开连接。没有超时，与官方 App 相同：官方保留机器最后一次的心率并每秒读取一次（4.5.17 `mobi/device/heart/HeartRateRecord.java`、`HeartRateMachineInterceptor.java`；0 由 `BaseHandler.postHeartData` 和 `FtmsHandler` 发出）。
 - 机器上报的累计值只取每秒的增量；计数器复位、单帧乱码都能处理；机器上报的字段一直是 0 时，改用公式计算。
 - 每分钟热量上限 20 kcal。
 - 默认使用新算法，另有热量系数可以校准。
