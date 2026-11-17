@@ -29,5 +29,6 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - Swift 5 language mode, SwiftUI, CoreBluetooth, iOS 16+, no third-party packages. Built only in
   CI (Xcode 26 on `macos-26`); there is no local Mac or Swift compiler.
 - Everything runs on the main queue (central created with `queue: .main`), mirroring Android.
-- Build errors are reported as GitHub annotations (xcbeautify `--renderer github-actions`), readable
-  without login: `GET /repos/abcchen2/keep-going-elliptical/check-runs/{job_id}/annotations`.
+- Build errors are reported as GitHub annotations (xcbeautify `--renderer github-actions`):
+  `GET /repos/abcchen2/keep-going-fitness/check-runs/{job_id}/annotations`. The repository is
+  private, so the API call needs a token (Git Credential Manager has one after a push).

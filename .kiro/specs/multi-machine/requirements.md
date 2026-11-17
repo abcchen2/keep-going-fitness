@@ -5,7 +5,9 @@
 > - bikes get full support (resistance control + workout recording);
 > - rowers get workout recording only;
 > - treadmills get workout recording only and the app must never control them;
-> - the app name and subtitle stay unchanged for now (a contest is still running);
+> - the app name and subtitle stay unchanged for now (a contest is still running). Later decision:
+>   the owner forked the project as keep-going-fitness, which uses the generic name Keep Going /
+>   健身器续命; keep-going-elliptical keeps the old name. Install IDs stay unchanged in both;
 > - nobody on the team owns a bike, rower or treadmill. Hardware testing will come from forum
 >   volunteers, so the app must produce logs a non-technical tester can copy and post.
 >
@@ -62,7 +64,7 @@ would send start/pause/stop and resistance frames to a treadmill (see Requiremen
 1. The system SHALL derive the machine family from the reported device type code (2.0: 0x8802, 1.0: `AB 04` byte 3 or a rower frame `AB 03`), from the name on HuanTong boards (`MOBI-E` = elliptical, other names = bike), and on FTMS from the first data notification (0x2ACE elliptical, 0x2AD2 bike, 0x2AD1 rower, 0x2ACD treadmill), falling back to which data characteristics exist.
 2. The machine description SHALL use the official sub-type names (`EnumDeviceKt.getDeviceSubtypeName`) for bikes, rowers and treadmills where the name survived decompilation, and "sub type N" otherwise.
 3. The movement-signal label and unit SHALL follow the family: cadence rpm (elliptical, bike, unknown), stroke rate spm (rower), step rate steps/min (treadmill).
-4. Connect-screen hints and the HuanTong / FTMS / 1.0 waiting texts SHALL use generic wording ("machine") instead of "elliptical". `app_name` and `app_subtitle` SHALL stay unchanged.
+4. Connect-screen hints and the HuanTong / FTMS / 1.0 waiting texts SHALL use generic wording ("machine") instead of "elliptical". In keep-going-fitness `app_name` and `app_subtitle` are generic too (Keep Going / 健身器续命).
 
 ### Requirement 3: Bikes
 
