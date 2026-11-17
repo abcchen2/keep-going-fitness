@@ -233,7 +233,7 @@ final class WorkoutTracker: ObservableObject {
         let resistance = m.reportedResistance ?? m.targetResistance
         let family = m.family
         let cadenceBased = family != .rower && family != .treadmill
-        machineType = m.machineType ?? machineType
+        machineType = m.family.typeCode ?? m.machineType ?? machineType
 
         // Use a machine counter only once it has actually moved in this session: some boxes
         // send the field but leave it at 0, which would otherwise freeze the total.
@@ -311,7 +311,7 @@ final class WorkoutTracker: ObservableObject {
                 }
             }
         }
-        machineType = m.machineType ?? machineType
+        machineType = m.family.typeCode ?? m.machineType ?? machineType
         var s = stats
         s.machineType = machineType
         s.strokes = Int(strokes)

@@ -234,7 +234,7 @@ class WorkoutTracker(
         val resistance = m.reportedResistance ?: m.targetResistance
         val family = m.family
         val cadenceBased = family != MachineFamily.ROWER && family != MachineFamily.TREADMILL
-        machineType = m.machineType ?: machineType
+        machineType = m.family.typeCode ?: m.machineType ?: machineType
 
         // Use a machine counter only once it has actually moved in this session: some boxes
         // send the field but leave it at 0, which would otherwise freeze the total.
@@ -305,7 +305,7 @@ class WorkoutTracker(
                 else -> m.deviceSpeedKmh?.takeIf { move > 0 } ?: CalorieModel.speedKmh(move, m.machineType)
             }
         }
-        machineType = m.machineType ?: machineType
+        machineType = m.family.typeCode ?: m.machineType ?: machineType
         _stats.value = _stats.value.copy(
             machineType = machineType,
             strokes = strokes.toInt(),
