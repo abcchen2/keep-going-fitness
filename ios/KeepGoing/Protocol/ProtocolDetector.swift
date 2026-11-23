@@ -1,8 +1,8 @@
 import Foundation
 
-/// Same priority as BaseHandler.createHandler() in the official app 4.5.17 (port of ProtocolDetector.kt):
+/// Service check priority (port of ProtocolDetector.kt):
 ///   0x8800 -> 2.0 box, FFE0 -> 1.0 box, FFF0 + name "MOBI-" (not "MOBI-C") -> HuanTong, 0x1826 -> FTMS.
-/// The older 3.5.x app additionally treated any remaining FFF0/FFC0 device as a 1.0 box.
+/// Any remaining FFF0/FFC0 device is treated as a 1.0 box.
 enum ProtocolDetector {
     static func detect(_ link: GattLink, _ deviceName: String) -> ProtocolKind? {
         if link.hasService(BleUuids.v2Service) { return .v2 }

@@ -8,7 +8,7 @@ import Foundation
 ///   TT = device type (11 = elliptical), SS = sub type, bb = battery,
 ///   i0..i3 = revolution interval in ms (big endian), RR (byte 13) = current resistance.
 ///
-/// Resistance write (writeEllipticalMachineBleVer0x01 in the official app), to FFE0/FFE3:
+/// Resistance write, to FFE0/FFE3:
 ///   AB 03 00 TT SS LV xx
 /// TT, SS and xx are COPIED from the most recent frame the machine sent. A fixed or
 /// zero-filled frame is ignored by the box, and nothing can be sent before the first frame arrives.
@@ -28,7 +28,7 @@ final class V1Protocol: MachineProtocol {
         for svc in [BleUuids.v1ServiceFFE0, BleUuids.v1ServiceFFF0, BleUuids.v1ServiceFFC0] {
             for id in BleUuids.v1NotifyChars {
                 guard let ch = link.characteristic(svc, id), ch.properties.contains(.notify) else { continue }
-                // The official app delays the FFE4 subscription by 2 s on "MB-HW" boxes.
+                // The FFE4 subscription is delayed by 2 s on "MB-HW" boxes.
                 if id == BleUuids.v1CharFFE4 && host.deviceName.hasPrefix("MB-HW") {
                     timers.append(host.postDelayed(2000) { [weak self] in self?.link.enableNotify(ch) })
                 } else {
@@ -104,5 +104,6 @@ final class V1Protocol: MachineProtocol {
     override func release() {
         timers.forEach { host.cancel($0) }
         timers.removeAll()
+        super.release()
     }
 }

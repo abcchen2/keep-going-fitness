@@ -36,7 +36,9 @@ class MachineProtocol {
     func sendWorkout(_ cmd: WorkoutCommand) {}
 
     /// Stop timers. The link is closed by the controller.
-    func release() {}
+    func release() {
+        stopHeartRateWatchdog()
+    }
 
     // ------------------------------------------------------------- shared helpers
 
@@ -46,7 +48,7 @@ class MachineProtocol {
 
     func logRes(_ key: String, _ args: Any...) { host.log(Lf(key, args)) }
 
-    /// Resistance range from the official tables, unless the user set an override.
+    /// Resistance range from the built-in tables, unless the user set an override.
     func applyRange(_ minLevel: Int, _ maxLevel: Int, _ sourceKey: String, mode: Int? = nil) {
         let override = host.settings.maxResistanceOverride
         let realMax = override > 0 ? override : maxLevel
@@ -73,7 +75,7 @@ class MachineProtocol {
     }
 
     func reportRpm(_ rpm: Double) {
-        // Same sanity window as BaseHandler.upRpm() in the official app.
+        // Sanity window for RPM values.
         guard rpm >= 0, rpm <= 200 else { return }
         let now = monotonicMs()
         host.update {
@@ -82,14 +84,82 @@ class MachineProtocol {
         }
     }
 
-    /// Machine heart rate (hand grips, 0x2A37 or the FTMS data field). Like the official app
-    /// (4.5.17 `mobi/device/heart/HeartRateRecord.java` + `HeartRateMachineInterceptor`), the last
-    /// reading stays valid until the machine reports 0 / an implausible value (no hand contact)
-    /// or the link drops. There is no freshness timeout: grip readings can be more than 5 s
-    /// apart while the user is still holding on.
+    /// Machine heart rate (hand grips, 0x2A37 or the FTMS data field). A valid reading refreshes
+    /// `heartRateUpdatedAt`; 0 means the grips report no contact and clears the value at once,
+    /// so the UI shows "—" right away instead of a frozen number. Other out-of-range values are
+    /// dropped silently (sensor glitch).
     func reportHeartRate(_ hr: Int) {
-        let value: Int? = (30...250).contains(hr) ? hr : nil
-        host.update { $0.heartRate = value }
+        if (30...250).contains(hr) {
+            let now = monotonicMs()
+            host.update {
+                $0.heartRate = hr
+                $0.heartRateUpdatedAt = now
+            }
+        } else if hr == 0 {
+            reportHeartRateLost()
+        }
+    }
+
+    /// No heart-rate contact (hands off the grips, or the sensor reports contact lost).
+    /// Clears the value so the UI shows "—" right away; logs only on the transition from a
+    /// live reading so a long hands-off period stays quiet.
+    func reportHeartRateLost() {
+        if host.state.heartRate != nil {
+            logRes("log_hr_contact_lost")
+        }
+        host.update {
+            $0.heartRate = nil
+            $0.heartRateUpdatedAt = 0
+        }
+    }
+
+    // ------------------------------------------------------------- heart-rate watchdog
+    //
+    // The heart-rate characteristic (0x2A37) is subscribed once in `setupStandardServices`.
+    // Some machines stop sending those notifications after contact is lost and never resume
+    // them on their own, so a re-grip leaves the UI without heart rate until the user
+    // reconnects. While the link is up and a heart rate was seen before, re-enable the
+    // notification whenever it has been silent for a while.
+
+    /// Heart rate is stale after this long without a valid reading.
+    private static let hrStaleMs: Int64 = 10_000
+    /// Minimum gap between two watchdog re-subscriptions.
+    private static let hrResubscribeMs: Int64 = 10_000
+    /// How often the watchdog checks for a stale heart rate.
+    private static let hrWatchdogMs: Int64 = 5_000
+
+    private var hrWatchdog: DispatchWorkItem?
+    private var hrLastResubscribeAt: Int64 = 0
+
+    private func startHeartRateWatchdog() {
+        guard hrWatchdog == nil else { return }
+        scheduleHrWatchdogCheck()
+    }
+
+    private func scheduleHrWatchdogCheck() {
+        hrWatchdog = host.postDelayed(Int(Self.hrWatchdogMs)) { [weak self] in
+            self?.runHrWatchdogCheck()
+        }
+    }
+
+    private func runHrWatchdogCheck() {
+        let s = host.state
+        let now = monotonicMs()
+        if s.phase == .ready && s.heartRateUpdatedAt > 0 &&
+            now - s.heartRateUpdatedAt > Self.hrStaleMs &&
+            now - hrLastResubscribeAt > Self.hrResubscribeMs {
+            if let ch = link.characteristic(BleUuids.serviceHeartRate, BleUuids.charHeartRate) {
+                hrLastResubscribeAt = now
+                logRes("log_hr_resubscribe")
+                link.enableNotify(ch)
+            }
+        }
+        scheduleHrWatchdogCheck()
+    }
+
+    private func stopHeartRateWatchdog() {
+        if let item = hrWatchdog { host.cancel(item) }
+        hrWatchdog = nil
     }
 
     func reportMachineType(_ type: Int, _ subType: Int?) {
@@ -122,6 +192,7 @@ class MachineProtocol {
         }
         if let ch = link.characteristic(BleUuids.serviceHeartRate, BleUuids.charHeartRate) {
             link.enableNotify(ch)
+            startHeartRateWatchdog()
         }
     }
 
@@ -129,13 +200,22 @@ class MachineProtocol {
     func handleStandardNotify(_ ch: CBUUID, _ value: [UInt8]) -> Bool {
         if ch == BleUuids.charHeartRate {
             if value.count >= 2 {
-                let hr: Int
-                if value[0] & 1 == 0 {
-                    hr = Int(value[1])
+                // Flags (Bluetooth Heart Rate Measurement): bit 0 = 16-bit value,
+                // bits 1-2 = sensor contact status (0 not supported, 1 supported but
+                // no contact, 2 contact detected). A contact-lost frame means the
+                // hands left the grips: clear the reading at once.
+                let contact = (Int(value[0]) >> 1) & 0x03
+                if contact == 1 {
+                    reportHeartRateLost()
                 } else {
-                    hr = value.count >= 3 ? value.u16le(1) : 0
+                    let hr: Int
+                    if value[0] & 1 == 0 {
+                        hr = Int(value[1])
+                    } else {
+                        hr = value.count >= 3 ? value.u16le(1) : 0
+                    }
+                    reportHeartRate(hr)
                 }
-                reportHeartRate(hr)
             }
             return true
         }

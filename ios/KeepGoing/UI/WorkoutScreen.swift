@@ -117,7 +117,7 @@ private struct LiveMetrics: View {
     var body: some View {
         let now = monotonicMs()
         let liveRpm = state.rpm.flatMap { $0 > 0 && now - state.rpmUpdatedAt <= 5000 ? $0 : nil }
-        let liveHr = state.heartRate
+        let liveHr = state.heartRate.flatMap { now - state.heartRateUpdatedAt <= 5000 ? $0 : nil }
         let (distance, distanceUnit) = Format.distanceParts(stats.distanceM)
         MetricGrid(items: [
             MetricItem(label: L("metric_distance"), value: distance, unit: distanceUnit),

@@ -1,14 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。
-     iOS 版（ios/）也使用这两份文件，由 scripts/gen-ios-strings.ps1 转换。 -->
-<resources xmlns:tools="http://schemas.android.com/tools">
+<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。 -->
+<resources>
     <string name="app_name">椭圆机续命</string>
-    <string name="app_subtitle">直连莫比椭圆机调阻力 · 无需登录</string>
-
-    <!-- 底部导航 -->
-    <string name="tab_workout">运动</string>
-    <string name="tab_history">记录</string>
-    <string name="tab_settings">设置</string>
+    <string name="app_subtitle">Keep Going Elliptical · 无需登录，直连椭圆机调阻力</string>
 
     <!-- 连接状态 -->
     <string name="phase_idle">未连接</string>
@@ -88,6 +82,7 @@
     <string name="toast_enable_bt">请先在系统设置中打开蓝牙</string>
 
     <!-- 主界面：状态 -->
+    <string name="card_status">状态</string>
     <string name="action_disconnect">断开</string>
     <string name="label_device">设备: %1$s  %2$s</string>
     <string name="label_protocol">协议: %1$s</string>
@@ -106,12 +101,13 @@
     <string name="hint_v1">1.0 盒子需要先收到机器状态帧，请踩动几圈椭圆机。</string>
 
     <!-- 主界面：锻炼 -->
+    <string name="card_workout">本次锻炼 · %1$s</string>
     <string name="metric_distance">里程</string>
-    <string name="metric_calories">热量</string>
+    <string name="metric_calories">热量 kcal</string>
     <string name="metric_heart_rate">心率</string>
-    <string name="metric_cadence">踏频</string>
-    <string name="metric_speed">速度</string>
-    <string name="metric_burn_rate">消耗</string>
+    <string name="metric_cadence">踏频 rpm</string>
+    <string name="metric_speed">速度 km/h</string>
+    <string name="metric_burn_rate">消耗 kcal/分</string>
     <string name="stat_avg_rpm">平均踏频 %1$.0f</string>
     <string name="stat_avg_resistance">平均阻力 %1$.1f</string>
     <string name="stat_avg_hr">平均心率 %1$d</string>
@@ -122,58 +118,39 @@
     <string name="action_resume">继续</string>
     <string name="action_finish">结束</string>
     <string name="action_close">关闭</string>
+    <string name="action_new_workout">开始新锻炼</string>
     <string name="hint_auto_start">开始踩动会自动开始计时，停止踩动一段时间会自动暂停。</string>
+    <string name="hint_hr_grip">握住把手以测量心率。</string>
     <string name="label_machine_state">机器状态: %1$s</string>
     <string name="unit_km">%1$.2f 公里</string>
     <string name="unit_m">%1$.0f 米</string>
 
     <!-- 主界面：演示模式 -->
     <string name="card_demo">演示模式</string>
+    <string name="hint_demo">当前是模拟椭圆机：踏频随阻力变化，心率随强度上升，阻力 300 毫秒后回读。关掉“正在踩动”可以看到自动暂停。</string>
     <string name="label_pedalling">正在踩动</string>
 
     <!-- 主界面：锻炼记录 -->
     <string name="card_history">锻炼记录</string>
     <string name="history_line">%1$s  %2$s  %3$s  %4$.0f 千卡</string>
-    <string name="history_empty">还没有锻炼记录。结束一次锻炼后会显示在这里。</string>
     <string name="action_collapse">收起</string>
+    <string name="action_show_all">全部 %1$d 条</string>
     <string name="action_clear_history">清空记录</string>
 
     <!-- 主界面：连接 -->
+    <string name="card_connect">连接椭圆机</string>
+    <string name="hint_connect">先给椭圆机通电并踩几圈唤醒蓝牙盒子。不要同时打开官方 App。</string>
+    <string name="action_stop_scan">停止扫描</string>
     <string name="action_scan">扫描设备</string>
+    <string name="action_connect_last">连接上次: %1$s</string>
+    <string name="hint_no_machine">没有椭圆机？可以先用演示模式体验全部功能。</string>
+    <string name="action_demo">演示模式 Demo（无需设备）</string>
     <string name="label_no_name">(无名称)</string>
     <string name="label_services">服务: %1$s</string>
 
-    <!-- 首页、运动页、总结页 -->
-    <string name="home_connect_last">连接上次的设备</string>
-    <string name="home_scanning">正在扫描… 点按停止</string>
-    <string name="home_scan_other">扫描其他设备</string>
-    <string name="home_demo_link">没有椭圆机？体验演示模式</string>
-    <string name="home_tip_wake">给椭圆机通电并踩几圈，唤醒蓝牙盒子</string>
-    <string name="home_tip_official">不要同时打开官方 App</string>
-    <string name="home_unfinished">未结束的锻炼 · %1$s</string>
-    <string name="workout_levels_total">共 %1$d 档</string>
-    <string name="workout_hold_to_finish">长按结束</string>
-    <string name="workout_footer">运动模式 · 屏幕保持常亮</string>
-    <string name="workout_device_details">设备详情</string>
-    <string name="cd_resistance_down">降低阻力</string>
-    <string name="cd_resistance_up">提高阻力</string>
-    <string name="unit_meter">米</string>
-    <string name="unit_kilometer">公里</string>
-    <string name="unit_kcal_per_min">kcal/分</string>
-    <string name="metric_avg_cadence">平均踏频</string>
-    <string name="metric_avg_resistance">平均阻力</string>
-    <string name="metric_avg_hr">平均心率</string>
-    <string name="metric_max_hr">最高心率</string>
-    <string name="summary_title">锻炼完成</string>
-    <string name="summary_total_time">总时长</string>
-    <string name="summary_sources">里程、热量：%1$s</string>
-    <string name="summary_too_short">不足 %1$d 秒的锻炼不会保存记录</string>
-    <string name="action_save_record">保存记录</string>
-    <string name="action_discard">不保存</string>
-    <string name="action_done">完成</string>
-
     <!-- 主界面：设置 -->
     <string name="card_settings">设置</string>
+    <string name="action_expand_settings">展开（协议、体重、热量、最大阻力）</string>
     <string name="settings_protocol">协议（连接时生效）</string>
     <string name="settings_ftms_encoding">FTMS 阻力编码</string>
     <string name="settings_calorie_algorithm">热量算法（机器不上报热量时使用）</string>
@@ -217,6 +194,8 @@
     <string name="log_disconnected_user">连接断开 status=%1$d（主动断开）</string>
     <string name="log_reconnect">%1$.1f 秒后第 %2$d 次重连</string>
     <string name="log_notify">通知 %1$s: %2$s</string>
+    <string name="log_hr_resubscribe">心率长时间没有更新，已重新订阅心率通知</string>
+    <string name="log_hr_contact_lost">心率接触丢失（双手离开了把手）</string>
     <string name="log_level_pending">设备未连接，阻力 %1$d 将在连接后发送</string>
     <string name="log_set_level">设置阻力 -> %1$d</string>
     <string name="log_raw_write">原始写入 %1$s [%2$s] %3$s</string>
@@ -307,9 +286,203 @@
     <string name="log_disconnect_pause">设备断开，锻炼自动暂停</string>
     <string name="log_idle_pause">%1$d 秒没有踩动，自动暂停</string>
 
-    <!-- 仅 iOS（ios/）使用，安卓不用 -->
+    <!-- 底部导航（原版结构） -->
+    <string name="nav_home">首页</string>
+    <string name="nav_community">社区</string>
+    <string name="nav_sport">运动</string>
+    <string name="nav_me">我的</string>
+    <string name="toast_connect_first">请先连接椭圆机</string>
+
+    <!-- 首页 -->
+    <string name="home_today">今日</string>
+    <string name="home_week">本周</string>
+    <string name="home_today_burn">今日消耗</string>
+    <string name="home_today_time">今日运动</string>
+    <string name="home_week_count">本周运动 %1$d 次</string>
+    <string name="action_start_sport">开始运动</string>
+    <string name="card_live">运动进行中</string>
+    <string name="action_open_workout">进入运动</string>
+
+    <!-- 社区 -->
+    <string name="community_unavailable">莫比服务器已停服，社区内容无法加载。</string>
+    <string name="action_go_sport">去运动</string>
+
+    <!-- 运动页 -->
+    <string name="sport_plan">制定我的训练计划</string>
+    <string name="sport_current_weight">当前体重</string>
+    <string name="sport_today_burn">今日消耗</string>
+    <string name="sport_initial_weight">初始体重</string>
+    <string name="sport_target_weight">目标体重</string>
+    <string name="sport_free_ride">自由踏</string>
+    <string name="sport_set_target">设定目标</string>
+    <string name="sport_target_set">目标 %1$d 分钟</string>
+    <string name="sport_in_progress">进行中 %1$s</string>
+    <string name="sport_tile_competition">比赛</string>
+    <string name="sport_tile_custom">定制训练</string>
+    <string name="sport_tile_game">游戏</string>
+    <string name="sport_tile_smart">智控</string>
+    <string name="sport_course_today">今日优选课程</string>
+    <string name="sport_course_week">本周优选课程</string>
+    <string name="sport_course_body">充分的休息能帮你获得更好的运动效果。</string>
+    <string name="action_view">前往查看</string>
+    <string name="toast_need_server">需要莫比服务器支持，暂不可用</string>
+    <string name="target_title">设定目标</string>
+    <string name="target_none">不设目标</string>
+    <string name="target_minutes">%1$d 分钟</string>
+
+    <!-- 横屏运动 -->
+    <string name="workout_standard_rpm">标准踏频</string>
+    <string name="metric_time">时间</string>
+    <string name="workout_resistance_manual">手动</string>
+    <string name="workout_target_time">目标 %1$s</string>
+    <string name="workout_paused">已暂停</string>
+    <string name="workout_auto_paused_hint">自动暂停，踩动继续</string>
+    <string name="workout_end_title">结束运动？</string>
+    <string name="workout_end_body">确定要结束本次运动吗？运动数据会保存到记录里。</string>
+    <string name="action_end">结束</string>
+    <string name="action_edit">修改</string>
+    <string name="action_cancel">取消</string>
+    <string name="bt_connect">连接蓝牙</string>
+    <string name="bt_connected">已连接</string>
+    <string name="hint_adjust_resistance">点击调节</string>
+
+    <!-- 运动总结 -->
+    <string name="summary_title">自由踩踏</string>
+    <string name="summary_device">智能椭圆机</string>
+    <string name="summary_burned">消耗</string>
+    <string name="summary_time">用时</string>
+    <string name="summary_distance">里程</string>
+    <string name="summary_view_history">查看运动记录</string>
+    <string name="action_share">立即分享</string>
+    <string name="share_text">我在椭圆机续命上完成了自由踩踏：用时%1$s，里程%2$s，消耗%3$.0f kcal，平均踏频%4$.0f rpm。</string>
+    <string name="summary_avg_rpm">平均踏频</string>
+    <string name="summary_avg_hr">平均心率</string>
+    <string name="summary_avg_resistance">平均阻力</string>
+
+    <!-- 个人资料 -->
+    <string name="profile_nickname">昵称</string>
+    <string name="profile_weight">体重</string>
+    <string name="dialog_nickname_title">修改昵称</string>
+    <string name="dialog_weight_title">修改体重</string>
+    <string name="weight_current">当前体重</string>
+    <string name="weight_initial">初始体重</string>
+    <string name="weight_target">目标体重</string>
+    <!-- 首页改版 (2026-11-23) -->
+    <string name="home_greeting_morning">上午好</string>
+    <string name="home_greeting_afternoon">下午好</string>
+    <string name="home_greeting_evening">晚上好</string>
+    <string name="home_headline">今天想怎么练？</string>
+    <string name="home_searching_title">正在寻找你的椭圆机</string>
+    <string name="home_searching_sub">给椭圆机通电并踩几圈，唤醒蓝牙盒子</string>
+    <string name="home_close_official">请先关闭官方 App，避免占用连接</string>
+    <string name="home_nearby">附近设备</string>
+    <string name="home_other_devices">其他蓝牙设备 · %1$d</string>
+    <string name="home_no_machine_q">没有椭圆机？</string>
+    <string name="home_demo_hint">用演示模式体验全部功能</string>
+    <string name="home_not_found_title">没找到椭圆机</string>
+    <string name="home_not_found_sub">按下面几步检查一下，再扫描一次</string>
+    <string name="home_step_power">给椭圆机通电</string>
+    <string name="home_step_power_sub">踩几圈，唤醒蓝牙盒子</string>
+    <string name="home_step_close">关闭官方 App</string>
+    <string name="home_step_close_sub">它在后台时会占用蓝牙连接</string>
+    <string name="home_step_near">靠近椭圆机</string>
+    <string name="home_step_near_sub">确认手机蓝牙已打开</string>
+    <string name="home_rescan">重新扫描</string>
+    <string name="home_try_demo">没有椭圆机？试试演示模式</string>
+    <string name="home_connected">已连接</string>
+    <string name="home_reconnecting">重新连接中…</string>
+    <string name="home_ready_title">准备好了，出发</string>
+    <string name="home_ready_sub">阻力和速度会实时同步到手机</string>
+    <string name="home_start">开始运动</string>
+    <string name="home_quick">快速开始</string>
+    <string name="home_warmup">热身</string>
+    <string name="home_fatburn">燃脂</string>
+    <string name="home_interval">间歇</string>
+    <string name="home_custom">自定义</string>
+    <string name="home_arrange">自己安排</string>
+    <string name="home_days">已运动 %1$d 天</string>
+    <string name="home_recommended">推荐</string>
+    <string name="home_signal_strong">信号强</string>
+    <string name="home_signal_medium">信号一般</string>
+    <string name="home_signal_weak">信号弱</string>
+    <string name="home_help_title">连接帮助</string>
+    <string name="home_connect">连接</string>
+    <string name="home_start_scan">开始扫描</string>
+    <string name="home_got_it">知道了</string>
+    <string name="home_machine">椭圆机</string>
+    <string name="home_connecting">正在连接…</string>
+    <string name="home_wd_mon">一</string>
+    <string name="home_wd_tue">二</string>
+    <string name="home_wd_wed">三</string>
+    <string name="home_wd_thu">四</string>
+    <string name="home_wd_fri">五</string>
+    <string name="home_wd_sat">六</string>
+    <string name="home_wd_sun">日</string>
+    <string name="home_demo">演示模式</string>
+    <string name="me_update_weight">更新体重</string>
+    <string name="me_weight_diff">距目标还差 %1$.1f kg</string>
+    <string name="me_weight_reached">已达到目标体重</string>
+    <string name="me_auto_pause">自动暂停</string>
+    <string name="me_auto_pause_sub">停止踩动后自动暂停运动</string>
+    <string name="me_auto_reconnect_sub">蓝牙断开后自动连回椭圆机</string>
+    <string name="me_adv_sub">连接协议、热量校准、运行日志</string>
+    <string name="me_pause_never">从不</string>
+    <string name="me_pause_sec">%1$d 秒</string>
+    <string name="adv_title">高级设置</string>
+    <string name="adv_sub">连不上或数据不准时再来调整，平时保持默认即可。</string>
+    <string name="adv_group_protocol">连接协议</string>
+    <string name="adv_group_protocol_sub">更改后，下次连接时生效</string>
+    <string name="adv_group_ftms">FTMS 阻力编码</string>
+    <string name="adv_group_ftms_sub">设备接收阻力档位时使用的数值格式</string>
+    <string name="adv_group_calorie">热量计算</string>
+    <string name="adv_group_calorie_sub">仅在机器不上报热量时使用</string>
+    <string name="adv_tag_recommended">推荐</string>
+    <string name="adv_tag_default">默认</string>
+    <string name="adv_protocol_auto_sub">按设备自动判断，一般不用改</string>
+    <string name="adv_cal_new">官方新算法</string>
+    <string name="adv_cal_old">官方老算法</string>
+    <string name="adv_cal_old_sub">高阻力时数值偏高</string>
+    <string name="adv_ftms_official">官方：1 字节，档位 ×10</string>
+    <string name="adv_ftms_sint16">2 字节 SINT16，档位 ×10</string>
+    <string name="adv_ftms_raw">1 字节，档位原值</string>
+    <string name="adv_row_max_override">最大阻力覆盖</string>
+    <string name="adv_row_max_override_sub">0 = 按设备 / 官方表</string>
+    <string name="adv_row_cal_factor">热量系数</string>
+    <string name="adv_row_cal_factor_sub">校准用，范围 30–200%，默认 100%</string>
+    <string name="adv_row_verbose">记录所有通知帧</string>
+    <string name="adv_row_verbose_sub">调试用，会产生大量日志</string>
+    <string name="adv_row_view_log">查看日志</string>
+    <string name="adv_row_copy_log">复制日志</string>
+    <string name="adv_row_clear_log">清空日志</string>
+    <string name="adv_row_latest">最近一条</string>
+    <string name="adv_log_title">运行日志</string>
+    <string name="adv_log_empty">暂无日志</string>
+    <string name="adv_saved">已保存</string>
+    <string name="adv_copied">日志已复制</string>
+    <string name="adv_cleared">日志已清空</string>
+    <string name="adv_confirm">确定</string>
+    <string name="workout_levels_total">共 %1$d 档</string>
+    <string name="workout_hold_to_finish">长按结束</string>
+    <string name="workout_footer">运动模式 · 屏幕保持常亮</string>
+    <string name="workout_device_details">设备详情</string>
+    <string name="cd_resistance_down">降低阻力</string>
+    <string name="cd_resistance_up">提高阻力</string>
+    <string name="unit_meter">米</string>
+    <string name="unit_kilometer">公里</string>
+    <string name="unit_kcal_per_min">kcal/分</string>
+    <string name="metric_avg_cadence">平均踏频</string>
+    <string name="metric_avg_resistance">平均阻力</string>
+    <string name="metric_avg_hr">平均心率</string>
+    <string name="metric_max_hr">最高心率</string>
+    <string name="summary_total_time">总时长</string>
+    <string name="summary_sources">里程、热量：%1$s</string>
+    <string name="summary_too_short">不足 %1$d 秒的锻炼不会保存记录</string>
+    <string name="action_save_record">保存记录</string>
+    <string name="action_discard">不保存</string>
+    <string name="action_done">完成</string>
     <string name="ios_bt_usage" tools:ignore="UnusedResources">通过蓝牙连接莫比椭圆机，用来调节阻力和读取运动数据。</string>
     <string name="ios_open_settings" tools:ignore="UnusedResources">打开设置</string>
     <string name="ios_unknown_peripheral" tools:ignore="UnusedResources">系统已不记得上次的设备，已改为扫描，请在列表中点选。</string>
     <string name="ios_connect_timeout" tools:ignore="UnusedResources">设备 15 秒内没有响应</string>
+    <string name="history_empty">还没有锻炼记录。结束一次锻炼后会显示在这里。</string>
 </resources>

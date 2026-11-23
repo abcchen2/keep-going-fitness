@@ -1,8 +1,7 @@
 import Foundation
 
 /// UserDefaults wrapper with the Android keys and defaults (model/AppSettings.kt).
-/// Values are read on demand so changes apply immediately. There is no settings screen in
-/// v1 (spec ios-app, req 4.3), so the defaults below are what the app uses.
+/// Values are read on demand so changes apply immediately.
 final class AppSettings {
     private let d = UserDefaults.standard
 
@@ -16,13 +15,31 @@ final class AppSettings {
         set { d.set(newValue.rawValue, forKey: Keys.ftmsEncoding) }
     }
 
-    /// User weight, sent to HuanTong boards on connect (the official app sends it too).
+    /// User weight, sent to HuanTong boards on connect.
     var userWeightKg: Int {
-        get { int(Keys.weight, 60) }
+        get { int(Keys.weight, 89) }
         set { d.set(min(max(newValue, 20), 200), forKey: Keys.weight) }
     }
 
-    /// 0 = use what the machine / official tables say.
+    /// Display name shown on the workout summary card.
+    var nickname: String {
+        get { d.string(forKey: Keys.nickname) ?? Self.defaultNickname }
+        set { d.set(newValue.isEmpty ? Self.defaultNickname : newValue, forKey: Keys.nickname) }
+    }
+
+    /// Starting weight (kg), shown on the Sport tab.
+    var initialWeightKg: Double {
+        get { double(Keys.initialWeight, 88.6) }
+        set { d.set(min(max(newValue, 20), 200), forKey: Keys.initialWeight) }
+    }
+
+    /// Target weight (kg), shown on the Sport tab.
+    var targetWeightKg: Double {
+        get { double(Keys.targetWeight, 73.0) }
+        set { d.set(min(max(newValue, 20), 200), forKey: Keys.targetWeight) }
+    }
+
+    /// 0 = use what the machine reports.
     var maxResistanceOverride: Int {
         get { int(Keys.maxResistance, 0) }
         set { d.set(min(max(newValue, 0), 100), forKey: Keys.maxResistance) }
@@ -60,7 +77,7 @@ final class AppSettings {
         set { d.set(min(max(newValue, 30), 200), forKey: Keys.calorieFactor) }
     }
 
-    /// Seconds without pedalling before the workout pauses itself. 0 = never. Official default 60.
+    /// Seconds without pedalling before the workout pauses itself. 0 = never. Default 60.
     var autoPauseSec: Int {
         get { int(Keys.autoPause, 60) }
         set { d.set(min(max(newValue, 0), 600), forKey: Keys.autoPause) }
@@ -75,10 +92,19 @@ final class AppSettings {
         d.object(forKey: key) as? Int ?? fallback
     }
 
+    private func double(_ key: String, _ fallback: Double) -> Double {
+        d.object(forKey: key) as? Double ?? fallback
+    }
+
+    static let defaultNickname = "十块腹肌的虎鲸少将"
+
     private enum Keys {
         static let protocolChoice = "protocol_choice"
         static let ftmsEncoding = "ftms_encoding"
         static let weight = "user_weight"
+        static let nickname = "nickname"
+        static let initialWeight = "initial_weight"
+        static let targetWeight = "target_weight"
         static let maxResistance = "max_resistance_override"
         static let reconnect = "auto_reconnect"
         static let lastAddress = "last_device_address"

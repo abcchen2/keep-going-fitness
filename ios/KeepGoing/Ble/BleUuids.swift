@@ -1,7 +1,7 @@
 import CoreBluetooth
 
-/// GATT UUIDs used by Mobi (莫比) machines. Port of app/.../ble/BleUuids.kt; names follow the
-/// official app (BLEConstant) so docs/PROTOCOL.md can be cross-checked.
+/// GATT UUIDs used by Mobi (莫比) machines. Port of app/.../ble/BleUuids.kt; names match the
+/// protocol notes in docs/PROTOCOL.md so the two can be cross-checked.
 enum BleUuids {
     // --- Standard services ---
     static let serviceDeviceInfo = CBUUID(string: "180A")
@@ -50,6 +50,6 @@ enum BleUuids {
     static let ftmsControlPoint = CBUUID(string: "2AD9")
     static let ftmsStatus = CBUUID(string: "2ADA")
 
-    /// Services the official app scans for.
+    /// Services scanned for when looking for a machine.
     static let scanServices = [v2Service, ftmsService, htService, v1ServiceFFE0, v1ServiceFFC0]
 }

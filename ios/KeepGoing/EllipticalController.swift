@@ -198,6 +198,7 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
             $0.phase = .idle
             $0.controlReady = false
             $0.heartRate = nil
+            $0.heartRateUpdatedAt = 0
         }
     }
 
@@ -262,6 +263,7 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
         update {
             $0.controlReady = false
             $0.heartRate = nil
+            $0.heartRateUpdatedAt = 0
         }
         guard !userRequested, targetAddress != nil else {
             setPhase(.idle)
@@ -319,6 +321,17 @@ final class EllipticalController: ObservableObject, GattLinkListener, ProtocolHo
     }
 
     func clearLogs() { logs = [] }
+
+    /// Called when the user changes the max-resistance override.
+    func refreshRange() {
+        let override = settings.maxResistanceOverride
+        if override > 0 {
+            update {
+                $0.resistanceMax = override
+                $0.resistanceRangeSource = "range_manual"
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ ProtocolHost
 

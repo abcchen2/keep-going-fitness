@@ -4,8 +4,7 @@ import Foundation
 /// "环通" (HuanTong) control board: service FFF0, notify FFF1, write FFF2, advertised name
 /// "MOBI-..." (but not "MOBI-C"); "MOBI-E..." is the elliptical. Port of HuanTongProtocol.kt.
 ///
-/// This board has NO "set resistance once" command. The official app
-/// (HuanTongHandler / BluetoothLeService.huanTongTimedTask) does:
+/// This board has NO "set resistance once" command. The board is driven like this:
 ///   1. after FFF1 notifications are enabled, write the user weight:
 ///        40 00 LB KG CS      LB = kg × 2.2046226, CS = (0x40 + LB + KG) & 0xFF
 ///   2. then, EVERY SECOND for the whole session, write
@@ -33,8 +32,8 @@ final class HuanTongProtocol: MachineProtocol {
         let isElliptical = host.deviceName.hasPrefix("MOBI-E")
         host.update { $0.machineDescription = UiText(isElliptical ? "ht_desc_elliptical" : "ht_desc_bike") }
         reportMachineType(isElliptical ? ResistanceTables.typeElliptical : ResistanceTables.typeBike, nil)
-        // The board never reports the level back; the official app marks it write-only
-        // and uses its default range of 1..24.
+        // The board never reports the level back; the level is write-only
+        // and the default range is 1..24.
         applyRange(1, 24, "src_ht_default", mode: 1)
 
         if let notify = link.characteristic(BleUuids.htService, BleUuids.htNotify) {
@@ -47,6 +46,10 @@ final class HuanTongProtocol: MachineProtocol {
             logRes("log_ht_no_fff1")
             startSession()
         }
+        // HuanTong boards never subscribed to the standard services before, so
+        // heart rate (0x2A37) never arrived on them. Subscribe here like the
+        // other protocols; the base class also starts the heart-rate watchdog.
+        setupStandardServices()
     }
 
     private func writeCharacteristic() -> CBCharacteristic? {
@@ -108,5 +111,6 @@ final class HuanTongProtocol: MachineProtocol {
         released = true
         if let hb = heartbeat { host.cancel(hb) }
         heartbeat = nil
+        super.release()
     }
 }

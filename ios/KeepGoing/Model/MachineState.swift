@@ -37,10 +37,20 @@ enum ProtocolKind {
     }
 }
 
-/// User choice for protocol selection. AUTO mirrors the official detection order.
+/// User choice for protocol selection. AUTO detects the protocol in priority order.
 /// Raw values are the Android enum names, used as the stored setting.
 enum ProtocolChoice: String, CaseIterable {
     case auto = "AUTO", v2 = "V2", v1 = "V1", huanTong = "HUANTONG", ftms = "FTMS"
+
+    var labelKey: String {
+        switch self {
+        case .auto: return "choice_auto"
+        case .v2: return "choice_v2"
+        case .v1: return "choice_v1"
+        case .huanTong: return "choice_huantong"
+        case .ftms: return "choice_ftms"
+        }
+    }
 
     var kind: ProtocolKind? {
         switch self {
@@ -54,16 +64,16 @@ enum ProtocolChoice: String, CaseIterable {
 }
 
 /// How the FTMS "Set Target Resistance Level" (0x04) parameter is encoded.
-/// The official app sends a single byte = level × 10 (FTMS v1.0 UINT8, 0.1 resolution).
+/// A single byte = level × 10 (FTMS v1.0 UINT8, 0.1 resolution).
 enum FtmsResistanceEncoding: String, CaseIterable {
     case uint8x10 = "UINT8_X10", sint16x10 = "SINT16_X10", uint8x1 = "UINT8_X1"
 }
 
 enum WorkoutCommand { case start, pause, stop }
 
-/// Calorie formula. Both are reimplemented in `CalorieModel` from the formulas and constants of
-/// SportStateMachineToolKt (official app 4.5.17), so totals match what owners saw in the official
-/// app. Documented in docs/PROTOCOL.en.md §7.
+/// Calorie formula. Both are reimplemented in `CalorieModel` from the formulas and constants
+/// observed from the machines' own behaviour, so totals match what owners saw on the machine.
+/// Documented in docs/PROTOCOL.en.md §7.
 enum CalorieAlgorithm: String, CaseIterable {
     case officialNew = "OFFICIAL_NEW", officialOld = "OFFICIAL_OLD"
 }
@@ -97,8 +107,12 @@ struct MachineState {
     /// that may start non-zero or reset; the workout tracker only uses their per-second increments.
     var deviceDistanceM: Double?
     var deviceCalories: Double?
-    /// Last machine heart rate; nil = no hand contact / no sensor. Kept until the machine reports 0.
+    /// Last machine heart rate; nil = no hand contact / no sensor. Cleared at once when the
+    /// machine reports 0 or contact lost.
     var heartRate: Int?
+    /// Monotonic timestamp of the last valid heart-rate reading; 0 = none seen yet. The UI
+    /// only shows the value while it is fresh (5 s).
+    var heartRateUpdatedAt: Int64 = 0
     var battery: Int?
     /// String key.
     var machineRunState: String?

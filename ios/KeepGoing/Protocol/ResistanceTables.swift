@@ -1,9 +1,9 @@
 import Foundation
 
-/// Resistance capabilities hard-coded in the official app, keyed by the device type / sub type
+/// Resistance capabilities, keyed by the device type / sub type
 /// the machine reports (8802 for 2.0 boxes, 0xAB frames for 1.0 boxes). Port of ResistanceTables.kt.
 ///
-/// Mode values are the app's ResistanceMode constants:
+/// Mode values:
 /// 0 = NO_READ_WRITE, 1 = ONLY_WRITE, 2 = ONLY_READ, 3 = READ_WRITE.
 enum ResistanceTables {
     static let typeRowing = 9
@@ -16,7 +16,7 @@ enum ResistanceTables {
         let max: Int
     }
 
-    /// From V2Handler (official app 4.5.17), characteristic 0x8802.
+    /// Characteristic 0x8802.
     static func v2(_ type: Int, _ subType: Int) -> Caps {
         switch type {
         case typeElliptical:
@@ -34,7 +34,7 @@ enum ResistanceTables {
         }
     }
 
-    /// From V1Handler / BluetoothLeService (official app), 0xAB status frame byte 3/4.
+    /// 0xAB status frame byte 3/4.
     static func v1(_ type: Int, _ subType: Int) -> Caps {
         switch type {
         case typeElliptical:
@@ -59,7 +59,7 @@ enum ResistanceTables {
         }
     }
 
-    /// DeviceToolsKt.getReadWriteMode(): maps the raw 0x8806 byte 0 to a mode.
+    /// Maps the raw 0x8806 byte 0 to a mode.
     static func readWriteMode(_ raw: Int) -> Int {
         switch raw {
         case 0: return 0
@@ -79,7 +79,7 @@ enum ResistanceTables {
         }
     }
 
-    /// Elliptical model names from EnumDeviceKt.getDeviceSubtypeName().
+    /// Elliptical model names by sub type.
     static func ellipticalModel(_ subType: Int) -> String? {
         switch subType {
         case 18: return "MEH3205"

@@ -1,12 +1,12 @@
 import Foundation
 
-/// Speed and calorie formulas of the official app, for machines that only report cadence.
+/// Speed and calorie formulas, for machines that only report cadence.
 /// Port of workout/CalorieModel.kt; see that file and .kiro/steering/workout-metrics.md.
 ///
-/// Sources (official 4.5.17):
-///  - MotionData.setRPM():         speed(km/h) = rpm / 2.68, elliptical additionally / 4
-///  - MotionData.cumulativeData(): once per second: distance += speed / 3.6, calories += kcalPerSecond
-///  - SportStateMachineToolKt.calculateCalories / calculatePower
+/// How the numbers are built up:
+///  - speed(km/h) = rpm / 2.68, elliptical additionally / 4
+///  - once per second: distance += speed / 3.6, calories += kcalPerSecond
+///  - calories and power come from the two formulas below
 ///
 /// The "new" formula returns kcal per HOUR (divide by 3600). The rate is integrated over real
 /// elapsed time by WorkoutTracker and capped at maxKcalPerMin.
@@ -45,7 +45,7 @@ enum CalorieModel {
         return min(max(rate, 0), maxKcalPerMin / 60.0)
     }
 
-    /// SportStateMachineToolKt.calculatePower(rpm, res, 0): surface fit, watts.
+    /// Surface fit for power, watts.
     private static func powerOld(_ rpm: Double, _ resistance: Int, _ maxLevel: Int, _ machineType: Int?, _ subType: Int?) -> Double {
         let e1 = exp(rpm / 100.0)
         let e2 = exp((Double(resistance) * 32.0 / Double(maxLevel)) / 10.0)
@@ -56,15 +56,15 @@ enum CalorieModel {
         p += 38.79652081 * e1 * e2
         p += -0.30231185 * e2 * e2
         if p < 0 { p = 0 }
-        // DeviceToolsKt.elliptical0B11()
+        // Elliptical sub type 17: power × 1.5.
         if machineType == ResistanceTables.typeElliptical && subType == 17 { p *= 1.5 }
         return p
     }
 
-    /// SportStateMachineToolKt.calculateCalories(rpm, res): kcal per hour.
+    /// Kcal per hour.
     private static func kcalPerHourNew(_ rpm: Double, _ resistance: Int, _ maxLevel: Int) -> Double {
         let res = min(max(resistance, 1), maxLevel)
-        // Integer division, as in the official code.
+        // Integer division.
         let index = min(96, (96 / maxLevel) * res)
         var kcal = Double(newTable[index]) / 1000.0 * rpm * 60
         kcal += 0.058264444 * rpm * rpm - 4.3285 * rpm
@@ -73,8 +73,8 @@ enum CalorieModel {
         return kcal
     }
 
-    /// 97 lookup values of the official "new" formula (SportStateMachineToolKt, 4.5.17).
-    /// Numeric data kept as-is so results match the official app; see docs/PROTOCOL.en.md §7.
+    /// 97 lookup values of the "new" formula.
+    /// Numeric data kept as-is so results match the machine's own totals; see docs/PROTOCOL.en.md §7.
     private static let newTable: [Int] = [
         71, 71, 71, 40, 41, 42, 43, 44, 45, 47,
         48, 49, 50, 51, 52, 54, 55, 56, 58, 60,

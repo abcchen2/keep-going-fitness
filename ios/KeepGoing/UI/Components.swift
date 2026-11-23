@@ -1,20 +1,22 @@
 import SwiftUI
 import UIKit
 
-/// Colours from the app design spec ("椭圆机续命 App 界面设计说明"), same values as the Android
-/// `Palette`: one green accent on dark surfaces.
+/// Colours from the owner's mockups (deep navy background, white text, yellow accent,
+/// green only for connected/success states), same values as the Android `Theme`.
 enum Theme {
-    static let background = Color(hex: 0x0E1210)
-    static let card = Color(hex: 0x171D19)
+    static let background = Color(hex: 0x141B2D)
+    static let card = Color(hex: 0x232B3E)
     /// Background of the − / + buttons and empty resistance segments.
-    static let control = Color(hex: 0x26302A)
-    static let outline = Color(hex: 0x2F3A33)
-    static let text = Color(hex: 0xF2F5F3)
-    static let textSecondary = Color(hex: 0x9AA59E)
-    static let accent = Color(hex: 0x4CD07D)
-    static let onAccent = Color(hex: 0x05200F)
+    static let control = Color(hex: 0x2E3850)
+    static let outline = Color(hex: 0x3D4A6B)
+    static let text = Color(hex: 0xFFFFFF)
+    static let textSecondary = Color.white.opacity(0.6)
+    static let accent = Color(hex: 0xFFE155)
+    static let onAccent = Color(hex: 0x141B2D)
+    /// Connected / success only.
+    static let green = Color(hex: 0x4ADE80)
     static let warning = Color(hex: 0xF2B84B)
-    static let error = Color(hex: 0xF2685C)
+    static let error = Color(hex: 0xEF5350)
 
     /// Corner radius of cards and buttons (design: 20–24).
     static let cardRadius: CGFloat = 24
@@ -93,7 +95,7 @@ struct PhaseDot: View {
 
     private var color: Color {
         switch phase {
-        case .ready: return Theme.accent
+        case .ready: return Theme.green
         case .idle: return Theme.textSecondary
         default: return Theme.warning
         }

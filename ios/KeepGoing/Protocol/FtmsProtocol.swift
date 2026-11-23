@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 
-/// FTMS (0x1826) as spoken by Mobi machines (FtmsHandler in official app 4.5.17). Port of FtmsProtocol.kt.
+/// FTMS (0x1826) as spoken by Mobi machines. Port of FtmsProtocol.kt.
 ///
 /// Differences from what a generic FTMS client does:
 ///  - "Set Target Resistance Level" is sent as `04 PP` with ONE byte PP = level × 10.
@@ -29,8 +29,8 @@ final class FtmsProtocol: MachineProtocol {
         let svc = BleUuids.ftmsService
         controlPoint = link.characteristic(svc, BleUuids.ftmsControlPoint)
         if let cp = controlPoint {
-            // The official app never subscribes to the control point. Spec-compliant machines
-            // require it before accepting writes; Mobi machines do not care.
+            // The control point is only subscribed to when it supports indications.
+            // Spec-compliant machines require it before accepting writes; Mobi machines do not care.
             if cp.properties.contains(.indicate) { link.enableNotify(cp) }
             logRes("log_ftms_request_control")
             link.write(cp, bytesOf(0x00))

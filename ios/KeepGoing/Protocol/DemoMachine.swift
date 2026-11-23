@@ -74,5 +74,6 @@ final class DemoMachine: MachineProtocol {
         released = true
         if let item = tick { host.cancel(item) }
         tick = nil
+        super.release()
     }
 }

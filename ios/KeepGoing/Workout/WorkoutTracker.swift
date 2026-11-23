@@ -19,6 +19,10 @@ final class WorkoutTracker: ObservableObject {
 
     private var lastTick: Int64 = 0
     private var running = false
+    /// Set by `finish()`: the user ended the workout on purpose, so the next pedal stroke
+    /// must not auto-start a new one. Cleared once pedalling stops (RPM stale), so a fresh
+    /// pedal stroke after a pause still auto-starts like before.
+    private var autoStartSuppressed = false
 
     private var activeMs: Int64 = 0
     private var idleMs: Int64 = 0
@@ -108,6 +112,9 @@ final class WorkoutTracker: ObservableObject {
     func finish() {
         let st = stats.status
         if st == .idle || st == .finished { return }
+        // The user ended this workout on purpose: do not let the next pedal stroke
+        // auto-start a new one right after the summary is closed.
+        autoStartSuppressed = true
         publish(.finished, machine())
         let s = stats
         logRes("log_workout_finished", s.activeSec, s.distanceM, s.calories)
@@ -168,7 +175,10 @@ final class WorkoutTracker: ObservableObject {
 
         switch status {
         case .idle:
-            if rpmFresh {
+            if !rpmFresh {
+                // Pedalling stopped: a later pedal stroke may auto-start again.
+                autoStartSuppressed = false
+            } else if !autoStartSuppressed {
                 logRes("log_auto_start")
                 start()
             }
@@ -239,7 +249,7 @@ final class WorkoutTracker: ObservableObject {
             resWeighted += Double(resistance) * Double(dt)
             rpmMs += dt
         }
-        if let hr = m.heartRate, hr > 0 {
+        if let hr = m.heartRate, hr > 0, now - m.heartRateUpdatedAt <= Self.staleMs {
             hrWeighted += Double(hr) * Double(dt)
             hrMs += dt
             if hr > hrMax { hrMax = hr }

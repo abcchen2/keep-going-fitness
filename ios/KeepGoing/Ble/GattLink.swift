@@ -17,8 +17,8 @@ protocol GattLinkListener: AnyObject {
 }
 
 /// CoreBluetooth counterpart of app/.../ble/GattLink.kt, with the same strictly serialized
-/// operation queue (one op in flight, FIFO, 3 s timeout), like the official app's
-/// BleGattMangerQueue. Everything runs on the main queue (spec ios-app, design "GATT link").
+/// operation queue (one op in flight, FIFO, 3 s timeout). Everything runs on the main queue
+/// (spec ios-app, design "GATT link").
 ///
 /// iOS differences handled here:
 ///  - No MAC address: devices are identified by `CBPeripheral.identifier`.
@@ -253,7 +253,7 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             let chars = (s.characteristics ?? []).map { "\($0.uuid.shortName)(\(Self.propsText($0.properties)))" }
             logRes("log_gatt_service", s.uuid.shortName, chars.joined(separator: ", "))
         }
-        // iOS negotiates the MTU itself (the official Android app asks for 128). ATT MTU = payload + 3.
+        // iOS negotiates the MTU itself (Android asks for 128). ATT MTU = payload + 3.
         logRes("log_gatt_mtu", p.maximumWriteValueLength(for: .withoutResponse) + 3)
         ready = true
         listener?.onLinkReady()
@@ -284,7 +284,7 @@ final class GattLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     /// Keeps the write type the characteristic offers (without response if supported),
-    /// the same choice as Android's default write type / FastBle in the official app.
+    /// the same choice as Android's default write type.
     func write(_ ch: CBCharacteristic, _ data: [UInt8], _ done: ((Bool) -> Void)? = nil) {
         let type: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         enqueue(Op(kind: .write, ch: ch, data: data, writeType: type, onDone: done))
