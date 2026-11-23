@@ -1,9 +1,8 @@
 package com.keepgoing.elliptical.ble
 
 /**
- * GATT UUIDs used by Mobi (莫比) machines. Names follow the official app
- * (com.anytum.mobi.device.bluetoothLe.BLEConstant) so the protocol notes in docs/PROTOCOL.md
- * can be cross-checked against the decompiled sources.
+ * GATT UUIDs used by Mobi (莫比) machines. Names match the protocol notes
+ * in docs/PROTOCOL.md so the two can be cross-checked.
  */
 object BleUuids {
     // --- Standard services ---
@@ -58,6 +57,6 @@ object BleUuids {
     val FTMS_CONTROL_POINT = uuid16("2ad9")
     val FTMS_STATUS = uuid16("2ada")
 
-    /** Services the official app scans for. */
+    /** Services scanned for when looking for a machine. */
     val SCAN_SERVICES = listOf(V2_SERVICE, FTMS_SERVICE, HT_SERVICE, V1_SERVICE_FFE0, V1_SERVICE_FFC0)
 }

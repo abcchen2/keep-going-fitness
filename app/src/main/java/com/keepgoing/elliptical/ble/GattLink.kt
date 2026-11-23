@@ -22,8 +22,8 @@ import java.util.UUID
  *
  * Android only allows one outstanding GATT operation at a time; a second
  * writeCharacteristic() issued before the first callback returns `false` and the
- * command is silently lost. The official Mobi app serializes everything through
- * `BleGattMangerQueue`; this class does the same (one op in flight, per-op timeout).
+ * command is silently lost. Writes are serialized here too
+ * (one op in flight, per-op timeout).
  *
  * All public methods and all [Listener] callbacks run on the main thread.
  */
@@ -203,7 +203,7 @@ class GattLink(
     @Suppress("DEPRECATION")
     private fun writeCharacteristic(g: BluetoothGatt, ch: BluetoothGattCharacteristic, data: ByteArray): Boolean {
         // Keep the write type the stack picked from the characteristic properties
-        // (write-without-response if supported), exactly like FastBle in the official app.
+        // (write-without-response if supported).
         val type = ch.writeType
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             g.writeCharacteristic(ch, data, type) == BluetoothStatusCodes.SUCCESS
@@ -297,7 +297,7 @@ class GattLink(
                         s.characteristics.joinToString { c -> c.uuid.shortName() + "(" + propsText(c.properties) + ")" },
                     )
                 }
-                // The new official app (4.5.x) negotiates MTU 128 before talking to the machine.
+                // MTU 128 is negotiated before talking to the machine.
                 requestMtu(128) { ok ->
                     if (ok) logRes(R.string.log_gatt_mtu, mtu) else logRes(R.string.log_gatt_mtu_failed)
                     ready = true

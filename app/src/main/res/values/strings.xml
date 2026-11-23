@@ -2,7 +2,7 @@
 <!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order. -->
 <resources>
     <string name="app_name">Keep Going Elliptical</string>
-    <string name="app_subtitle">Control Mobi ellipticals directly over Bluetooth, no login needed</string>
+    <string name="app_subtitle">Control your elliptical directly over Bluetooth, no login needed</string>
 
     <!-- Connection phase -->
     <string name="phase_idle">Not connected</string>
@@ -122,6 +122,7 @@
     <string name="action_close">Close</string>
     <string name="action_new_workout">New workout</string>
     <string name="hint_auto_start">The timer starts when you start pedalling and pauses itself when you stop for a while.</string>
+    <string name="hint_hr_grip">Hold the handlebar grips to measure heart rate.</string>
     <string name="label_machine_state">Machine state: %1$s</string>
     <string name="unit_km">%1$.2f km</string>
     <string name="unit_m">%1$.0f m</string>
@@ -195,6 +196,8 @@
     <string name="log_disconnected_user">Disconnected status=%1$d (by user)</string>
     <string name="log_reconnect">Reconnect attempt %2$d in %1$.1f s</string>
     <string name="log_notify">Notify %1$s: %2$s</string>
+    <string name="log_hr_resubscribe">Heart-rate notifications re-enabled (no heart rate for a while)</string>
+    <string name="log_hr_contact_lost">Heart-rate contact lost (hands off the grips)</string>
     <string name="log_level_pending">Not connected; level %1$d will be sent after connecting</string>
     <string name="log_set_level">Set resistance -> %1$d</string>
     <string name="log_raw_write">Raw write %1$s [%2$s] %3$s</string>
@@ -284,4 +287,180 @@
     <string name="log_auto_resume">Pedalling again, timer resumed</string>
     <string name="log_disconnect_pause">Device disconnected, workout auto-paused</string>
     <string name="log_idle_pause">No pedalling for %1$d s, auto-paused</string>
+
+    <!-- Bottom navigation (official app structure) -->
+    <string name="nav_home">Home</string>
+    <string name="nav_community">Community</string>
+    <string name="nav_sport">Sport</string>
+    <string name="nav_me">Me</string>
+    <string name="toast_connect_first">Connect your elliptical first</string>
+
+    <!-- Home tab -->
+    <string name="home_today">Today</string>
+    <string name="home_week">This week</string>
+    <string name="home_today_burn">Burned today</string>
+    <string name="home_today_time">Active today</string>
+    <string name="home_week_count">Workouts this week: %1$d</string>
+    <string name="action_start_sport">Start workout</string>
+    <string name="card_live">Workout in progress</string>
+    <string name="action_open_workout">Open workout</string>
+
+    <!-- Community tab -->
+    <string name="community_unavailable">Mobi’s servers are shut down, so community content can’t load.</string>
+    <string name="action_go_sport">Go to Sport</string>
+
+    <!-- Sport tab -->
+    <string name="sport_plan">Make my training plan</string>
+    <string name="sport_current_weight">Current weight</string>
+    <string name="sport_today_burn">Burned today</string>
+    <string name="sport_initial_weight">Starting weight</string>
+    <string name="sport_target_weight">Target weight</string>
+    <string name="sport_free_ride">Free ride</string>
+    <string name="sport_set_target">Set target</string>
+    <string name="sport_target_set">%1$d min target</string>
+    <string name="sport_in_progress">In progress %1$s</string>
+    <string name="sport_tile_competition">Race</string>
+    <string name="sport_tile_custom">Custom training</string>
+    <string name="sport_tile_game">Games</string>
+    <string name="sport_tile_smart">Smart control</string>
+    <string name="sport_course_today">Today’s featured course</string>
+    <string name="sport_course_week">This week’s courses</string>
+    <string name="sport_course_body">Good rest helps you get more from your workout.</string>
+    <string name="action_view">View</string>
+    <string name="toast_need_server">Needs Mobi’s servers, unavailable for now</string>
+    <string name="target_title">Set a target</string>
+    <string name="target_none">No target</string>
+    <string name="target_minutes">%1$d min</string>
+
+    <!-- Landscape workout -->
+    <string name="workout_standard_rpm">Target cadence</string>
+    <string name="metric_time">Time</string>
+    <string name="workout_resistance_manual">Manual</string>
+    <string name="workout_target_time">Target %1$s</string>
+    <string name="workout_paused">Paused</string>
+    <string name="workout_auto_paused_hint">Auto-paused — pedal to resume</string>
+    <string name="workout_end_title">End workout?</string>
+    <string name="workout_end_body">End this workout? It will be saved to your records.</string>
+    <string name="action_end">End</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="bt_connect">Connect Bluetooth</string>
+    <string name="bt_connected">Connected</string>
+    <string name="hint_adjust_resistance">Tap to adjust</string>
+
+    <!-- Workout summary -->
+    <string name="summary_title">Free ride</string>
+    <string name="summary_device">Smart elliptical</string>
+    <string name="summary_burned">Burned</string>
+    <string name="summary_time">Time</string>
+    <string name="summary_distance">Distance</string>
+    <string name="summary_view_history">View workout records</string>
+    <string name="action_share">Share now</string>
+    <string name="share_text">I just finished a free ride on Keep Going Elliptical: %1$s, %2$s, %3$.0f kcal burned, avg cadence %4$.0f rpm.</string>
+    <string name="summary_avg_rpm">Avg cadence</string>
+    <string name="summary_avg_hr">Avg heart rate</string>
+    <string name="summary_avg_resistance">Avg resistance</string>
+
+    <!-- Profile -->
+    <string name="profile_nickname">Nickname</string>
+    <string name="profile_weight">Weight</string>
+    <string name="dialog_nickname_title">Edit nickname</string>
+    <string name="dialog_weight_title">Edit weight</string>
+    <string name="weight_current">Current weight</string>
+    <string name="weight_initial">Starting weight</string>
+    <string name="weight_target">Target weight</string>
+    <!-- Home tab redesign (2026-11-23) -->
+    <string name="home_greeting_morning">Good morning</string>
+    <string name="home_greeting_afternoon">Good afternoon</string>
+    <string name="home_greeting_evening">Good evening</string>
+    <string name="home_headline">How do you want to train today?</string>
+    <string name="home_searching_title">Looking for your elliptical</string>
+    <string name="home_searching_sub">Power on the elliptical and pedal a few strokes to wake its Bluetooth box</string>
+    <string name="home_close_official">Close the official app first so it doesn\'t hold the connection</string>
+    <string name="home_nearby">Nearby devices</string>
+    <string name="home_other_devices">Other Bluetooth devices · %1$d</string>
+    <string name="home_no_machine_q">No elliptical?</string>
+    <string name="home_demo_hint">Try everything in demo mode</string>
+    <string name="home_not_found_title">No elliptical found</string>
+    <string name="home_not_found_sub">Check the steps below, then scan again</string>
+    <string name="home_step_power">Power on the elliptical</string>
+    <string name="home_step_power_sub">Pedal a few strokes to wake the Bluetooth box</string>
+    <string name="home_step_close">Close the official app</string>
+    <string name="home_step_close_sub">It holds the Bluetooth connection from the background</string>
+    <string name="home_step_near">Move closer to the elliptical</string>
+    <string name="home_step_near_sub">Make sure your phone\'s Bluetooth is on</string>
+    <string name="home_rescan">Scan again</string>
+    <string name="home_try_demo">No elliptical? Try demo mode</string>
+    <string name="home_connected">Connected</string>
+    <string name="home_reconnecting">Reconnecting…</string>
+    <string name="home_ready_title">Ready? Let\'s go</string>
+    <string name="home_ready_sub">Resistance and speed sync to your phone in real time</string>
+    <string name="home_start">Start workout</string>
+    <string name="home_quick">Quick start</string>
+    <string name="home_warmup">Warm-up</string>
+    <string name="home_fatburn">Fat burn</string>
+    <string name="home_interval">Intervals</string>
+    <string name="home_custom">Custom</string>
+    <string name="home_arrange">Your own plan</string>
+    <string name="home_days">Trained %1$d days</string>
+    <string name="home_recommended">Recommended</string>
+    <string name="home_signal_strong">Strong signal</string>
+    <string name="home_signal_medium">Fair signal</string>
+    <string name="home_signal_weak">Weak signal</string>
+    <string name="home_help_title">Connection help</string>
+    <string name="home_connect">Connect</string>
+    <string name="home_start_scan">Start scanning</string>
+    <string name="home_got_it">Got it</string>
+    <string name="home_machine">Elliptical</string>
+    <string name="home_connecting">Connecting…</string>
+    <string name="home_wd_mon">Mon</string>
+    <string name="home_wd_tue">Tue</string>
+    <string name="home_wd_wed">Wed</string>
+    <string name="home_wd_thu">Thu</string>
+    <string name="home_wd_fri">Fri</string>
+    <string name="home_wd_sat">Sat</string>
+    <string name="home_wd_sun">Sun</string>
+    <string name="home_demo">Demo</string>
+    <string name="me_update_weight">Update weight</string>
+    <string name="me_weight_diff">%1$.1f kg to target</string>
+    <string name="me_weight_reached">Target weight reached</string>
+    <string name="me_auto_pause">Auto-pause</string>
+    <string name="me_auto_pause_sub">Pauses the workout after you stop pedalling</string>
+    <string name="me_auto_reconnect_sub">Reconnects to the elliptical after Bluetooth drops</string>
+    <string name="me_adv_sub">Protocol, calorie calibration, run logs</string>
+    <string name="me_pause_never">Never</string>
+    <string name="me_pause_sec">%1$d s</string>
+    <string name="adv_title">Advanced settings</string>
+    <string name="adv_sub">Only adjust if the connection fails or the data looks wrong; the defaults are fine.</string>
+    <string name="adv_group_protocol">Connection protocol</string>
+    <string name="adv_group_protocol_sub">Applies on the next connection</string>
+    <string name="adv_group_ftms">FTMS resistance encoding</string>
+    <string name="adv_group_ftms_sub">Number format used when sending resistance levels</string>
+    <string name="adv_group_calorie">Calorie calculation</string>
+    <string name="adv_group_calorie_sub">Only used when the machine does not report calories</string>
+    <string name="adv_tag_recommended">Recommended</string>
+    <string name="adv_tag_default">Default</string>
+    <string name="adv_protocol_auto_sub">Detects by device; usually leave as is</string>
+    <string name="adv_cal_new">Official new formula</string>
+    <string name="adv_cal_old">Official old formula</string>
+    <string name="adv_cal_old_sub">Reads high at high resistance</string>
+    <string name="adv_ftms_official">Official: 1 byte, level × 10</string>
+    <string name="adv_ftms_sint16">2 bytes SINT16, level × 10</string>
+    <string name="adv_ftms_raw">1 byte, raw level</string>
+    <string name="adv_row_max_override">Max resistance override</string>
+    <string name="adv_row_max_override_sub">0 = from device / official table</string>
+    <string name="adv_row_cal_factor">Calorie factor</string>
+    <string name="adv_row_cal_factor_sub">For calibration, 30–200%, default 100%</string>
+    <string name="adv_row_verbose">Log every notification frame</string>
+    <string name="adv_row_verbose_sub">For debugging; produces lots of logs</string>
+    <string name="adv_row_view_log">View logs</string>
+    <string name="adv_row_copy_log">Copy logs</string>
+    <string name="adv_row_clear_log">Clear logs</string>
+    <string name="adv_row_latest">Latest entry</string>
+    <string name="adv_log_title">Run logs</string>
+    <string name="adv_log_empty">No logs yet</string>
+    <string name="adv_saved">Saved</string>
+    <string name="adv_copied">Logs copied</string>
+    <string name="adv_cleared">Logs cleared</string>
+    <string name="adv_confirm">OK</string>
 </resources>

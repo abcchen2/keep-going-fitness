@@ -14,12 +14,27 @@ class AppSettings(context: Context) {
         get() = enumOr(sp.getString(KEY_FTMS_ENC, null), FtmsResistanceEncoding.UINT8_X10)
         set(v) = sp.edit().putString(KEY_FTMS_ENC, v.name).apply()
 
-    /** User weight, sent to HuanTong boards on connect (the official app sends it too). */
+    /** User weight, sent to HuanTong boards on connect. */
     var userWeightKg: Int
-        get() = sp.getInt(KEY_WEIGHT, 60)
+        get() = sp.getInt(KEY_WEIGHT, 89)
         set(v) = sp.edit().putInt(KEY_WEIGHT, v.coerceIn(20, 200)).apply()
 
-    /** 0 = use what the machine/official tables say. */
+    /** Display name shown on the workout summary card. Defaults to the user's Mobi nickname. */
+    var nickname: String
+        get() = sp.getString(KEY_NICKNAME, DEFAULT_NICKNAME) ?: DEFAULT_NICKNAME
+        set(v) = sp.edit().putString(KEY_NICKNAME, v.ifBlank { DEFAULT_NICKNAME }).apply()
+
+    /** Starting weight (kg), shown on the Sport tab. */
+    var initialWeightKg: Float
+        get() = sp.getFloat(KEY_INIT_WEIGHT, 88.6f)
+        set(v) = sp.edit().putFloat(KEY_INIT_WEIGHT, v.coerceIn(20f, 200f)).apply()
+
+    /** Target weight (kg), shown on the Sport tab. */
+    var targetWeightKg: Float
+        get() = sp.getFloat(KEY_TARGET_WEIGHT, 73f)
+        set(v) = sp.edit().putFloat(KEY_TARGET_WEIGHT, v.coerceIn(20f, 200f)).apply()
+
+    /** 0 = use what the machine reports. */
     var maxResistanceOverride: Int
         get() = sp.getInt(KEY_MAX_RES, 0)
         set(v) = sp.edit().putInt(KEY_MAX_RES, v.coerceIn(0, 100)).apply()
@@ -49,7 +64,7 @@ class AppSettings(context: Context) {
         get() = sp.getInt(KEY_CAL_FACTOR, 100)
         set(v) = sp.edit().putInt(KEY_CAL_FACTOR, v.coerceIn(30, 200)).apply()
 
-    /** Seconds without pedalling before the workout pauses itself. 0 = never. Official default 60. */
+    /** Seconds without pedalling before the workout pauses itself. 0 = never. Default 60. */
     var autoPauseSec: Int
         get() = sp.getInt(KEY_AUTO_PAUSE, 60)
         set(v) = sp.edit().putInt(KEY_AUTO_PAUSE, v.coerceIn(0, 600)).apply()
@@ -62,9 +77,13 @@ class AppSettings(context: Context) {
         name?.let { n -> enumValues<T>().firstOrNull { it.name == n } } ?: fallback
 
     private companion object {
+        const val DEFAULT_NICKNAME = "十块腹肌的虎鲸少将"
         const val KEY_PROTOCOL = "protocol_choice"
         const val KEY_FTMS_ENC = "ftms_encoding"
         const val KEY_WEIGHT = "user_weight"
+        const val KEY_NICKNAME = "nickname"
+        const val KEY_INIT_WEIGHT = "initial_weight"
+        const val KEY_TARGET_WEIGHT = "target_weight"
         const val KEY_MAX_RES = "max_resistance_override"
         const val KEY_RECONNECT = "auto_reconnect"
         const val KEY_LAST_ADDR = "last_device_address"

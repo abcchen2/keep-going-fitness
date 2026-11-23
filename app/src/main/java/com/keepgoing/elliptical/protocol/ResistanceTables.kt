@@ -5,10 +5,10 @@ import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.UiText
 
 /**
- * Resistance capabilities hard-coded in the official app, keyed by the
+ * Resistance capabilities, keyed by the
  * device type / sub type the machine reports (8802 for 2.0 boxes, 0xAB frames for 1.0 boxes).
  *
- * Mode values are the app's ResistanceMode constants:
+ * Mode values:
  * 0 = NO_READ_WRITE, 1 = ONLY_WRITE, 2 = ONLY_READ, 3 = READ_WRITE.
  */
 object ResistanceTables {
@@ -19,7 +19,7 @@ object ResistanceTables {
 
     data class Caps(val mode: Int, val max: Int)
 
-    /** From V2Handler (official app 4.5.17), characteristic 0x8802. */
+    /** Characteristic 0x8802. */
     fun v2(type: Int, subType: Int): Caps = when (type) {
         TYPE_ELLIPTICAL -> when (subType) {
             1 -> Caps(0, 24)
@@ -34,7 +34,7 @@ object ResistanceTables {
         else -> Caps(2, 24)
     }
 
-    /** From V1Handler / BluetoothLeService (official app), 0xAB status frame byte 3/4. */
+    /** 0xAB status frame byte 3/4. */
     fun v1(type: Int, subType: Int): Caps = when (type) {
         TYPE_ELLIPTICAL -> when (subType) {
             1 -> Caps(0, 24)
@@ -54,7 +54,7 @@ object ResistanceTables {
         else -> Caps(0, 24)
     }
 
-    /** DeviceToolsKt.getReadWriteMode(): maps the raw 0x8806 byte 0 to a mode. */
+    /** Maps the raw 0x8806 byte 0 to a mode. */
     fun readWriteMode(raw: Int): Int = when (raw) {
         0 -> 0
         4 -> 1

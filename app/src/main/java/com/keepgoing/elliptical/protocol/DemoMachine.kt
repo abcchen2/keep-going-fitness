@@ -70,5 +70,6 @@ class DemoMachine(host: ProtocolHost) : MachineProtocol(host) {
         released = true
         tick?.let { host.cancel(it) }
         tick = null
+        super.release()
     }
 }

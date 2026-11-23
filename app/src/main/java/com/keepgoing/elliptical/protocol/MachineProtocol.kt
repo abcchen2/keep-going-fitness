@@ -9,6 +9,7 @@ import com.keepgoing.elliptical.ble.GattLink
 import com.keepgoing.elliptical.ble.u
 import com.keepgoing.elliptical.ble.u16le
 import com.keepgoing.elliptical.model.AppSettings
+import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.WorkoutCommand
@@ -43,7 +44,9 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
     open fun sendWorkout(cmd: WorkoutCommand) {}
 
     /** Stop timers. The link is closed by the controller. */
-    open fun release() {}
+    open fun release() {
+        stopHeartRateWatchdog()
+    }
 
     // ------------------------------------------------------------- shared helpers
 
@@ -56,7 +59,7 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
 
     protected fun logRes(@StringRes id: Int, vararg args: Any) = log(s(id, *args))
 
-    /** Resistance range from the official tables, unless the user set an override. */
+    /** Resistance range from the built-in tables, unless the user set an override. */
     protected fun applyRange(min: Int, max: Int, @StringRes source: Int, mode: Int? = null) {
         val override = host.settings.maxResistanceOverride
         val realMax = if (override > 0) override else max
@@ -85,14 +88,73 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
     }
 
     protected fun reportRpm(rpm: Double) {
-        // Same sanity window as BaseHandler.upRpm() in the official app.
+        // Sanity window for RPM values.
         if (rpm >= 0 && rpm <= 200) {
             host.update { it.copy(rpm = rpm, rpmUpdatedAt = SystemClock.elapsedRealtime()) }
         }
     }
 
     protected fun reportHeartRate(hr: Int) {
-        if (hr in 30..250) host.update { it.copy(heartRate = hr, heartRateUpdatedAt = SystemClock.elapsedRealtime()) }
+        if (hr in 30..250) {
+            host.update { it.copy(heartRate = hr, heartRateUpdatedAt = SystemClock.elapsedRealtime()) }
+        } else if (hr == 0) {
+            // 0 is not a valid heart rate: the grips report it when contact is lost.
+            // Clear the value at once instead of leaving a frozen number on screen
+            // until the 5 s staleness window expires.
+            reportHeartRateLost()
+        }
+        // Other out-of-range values are dropped silently (sensor glitch).
+    }
+
+    /**
+     * No heart-rate contact (hands off the grips, or the sensor reports contact
+     * lost). Clears the value so the UI shows "—" right away; logs only on the
+     * transition from a live reading so a long hands-off period stays quiet.
+     */
+    protected fun reportHeartRateLost() {
+        if (host.state.heartRate != null) {
+            logRes(R.string.log_hr_contact_lost)
+        }
+        host.update { it.copy(heartRate = null, heartRateUpdatedAt = 0) }
+    }
+
+    // ------------------------------------------------------------- heart-rate watchdog
+    //
+    // The heart-rate characteristic (0x2A37) is subscribed once in
+    // [setupStandardServices]. Some machines stop sending those notifications
+    // after contact is lost and never resume them on their own, so a re-grip
+    // leaves the UI without heart rate until the user reconnects. While the
+    // link is up and a heart rate was seen before, re-enable the notification
+    // whenever it has been silent for a while.
+
+    private var hrWatchdog: Runnable? = null
+    private var hrLastResubscribeAt: Long = 0
+
+    private fun startHeartRateWatchdog() {
+        if (hrWatchdog != null) return
+        val check = object : Runnable {
+            override fun run() {
+                val s = host.state
+                val now = SystemClock.elapsedRealtime()
+                if (s.phase == ConnectionPhase.READY && s.heartRateUpdatedAt > 0 &&
+                    now - s.heartRateUpdatedAt > HR_STALE_MS &&
+                    now - hrLastResubscribeAt > HR_RESUBSCRIBE_MS
+                ) {
+                    link.characteristic(BleUuids.SERVICE_HEART_RATE, BleUuids.CHAR_HEART_RATE)?.let {
+                        hrLastResubscribeAt = now
+                        logRes(R.string.log_hr_resubscribe)
+                        link.enableNotify(it)
+                    }
+                }
+                hrWatchdog = host.postDelayed(HR_WATCHDOG_MS) { run() }
+            }
+        }
+        hrWatchdog = host.postDelayed(HR_WATCHDOG_MS) { check.run() }
+    }
+
+    private fun stopHeartRateWatchdog() {
+        hrWatchdog?.let { host.cancel(it) }
+        hrWatchdog = null
     }
 
     protected fun reportMachineType(type: Int, subType: Int?) {
@@ -114,7 +176,10 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
         link.characteristic(BleUuids.SERVICE_BATTERY, BleUuids.CHAR_BATTERY_LEVEL)?.let { ch ->
             link.read(ch) { v -> if (v != null && v.isNotEmpty()) host.update { it.copy(battery = v[0].u()) } }
         }
-        link.characteristic(BleUuids.SERVICE_HEART_RATE, BleUuids.CHAR_HEART_RATE)?.let { link.enableNotify(it) }
+        link.characteristic(BleUuids.SERVICE_HEART_RATE, BleUuids.CHAR_HEART_RATE)?.let {
+            link.enableNotify(it)
+            startHeartRateWatchdog()
+        }
     }
 
     /** @return true if [ch] was a standard characteristic and has been handled. */
@@ -122,8 +187,17 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
         when (ch) {
             BleUuids.CHAR_HEART_RATE -> {
                 if (value.size >= 2) {
-                    val hr = if (value[0].toInt() and 1 == 0) value[1].u() else if (value.size >= 3) value.u16le(1) else 0
-                    reportHeartRate(hr)
+                    // Flags (Bluetooth Heart Rate Measurement): bit 0 = 16-bit value,
+                    // bits 1-2 = sensor contact status (0 not supported, 1 supported but
+                    // no contact, 2 contact detected). A contact-lost frame means the
+                    // hands left the grips: clear the reading at once.
+                    val contact = (value[0].toInt() shr 1) and 0x03
+                    if (contact == 1) {
+                        reportHeartRateLost()
+                    } else {
+                        val hr = if (value[0].toInt() and 1 == 0) value[1].u() else if (value.size >= 3) value.u16le(1) else 0
+                        reportHeartRate(hr)
+                    }
                 }
                 return true
             }
@@ -133,5 +207,14 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
             }
         }
         return false
+    }
+
+    private companion object {
+        /** Heart rate is stale after this long without a valid reading. */
+        const val HR_STALE_MS = 10_000L
+        /** Minimum gap between two watchdog re-subscriptions. */
+        const val HR_RESUBSCRIBE_MS = 10_000L
+        /** How often the watchdog checks for a stale heart rate. */
+        const val HR_WATCHDOG_MS = 5_000L
     }
 }

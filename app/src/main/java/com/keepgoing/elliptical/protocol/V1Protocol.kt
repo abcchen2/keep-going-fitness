@@ -19,7 +19,7 @@ import java.util.UUID
  *   TT = device type (11 = elliptical), SS = sub type, bb = battery,
  *   i0..i3 = revolution interval in ms (big endian), RR (byte 13) = current resistance.
  *
- * Resistance write (writeEllipticalMachineBleVer0x01 in the official app), to FFE0/FFE3:
+ * Resistance write, to FFE0/FFE3:
  *   AB 03 00 TT SS LV xx
  * TT, SS and xx are COPIED from the most recent frame the machine sent. A fixed or
  * zero-filled frame is ignored by the box, and nothing can be sent before the first
@@ -42,7 +42,7 @@ class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
             for (id in BleUuids.V1_NOTIFY_CHARS) {
                 val ch = link.characteristic(svc, id) ?: continue
                 if (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0) continue
-                // The official app delays the FFE4 subscription by 2 s on "MB-HW" boxes.
+                // The FFE4 subscription is delayed by 2 s on "MB-HW" boxes.
                 if (id == BleUuids.V1_CHAR_FFE4 && host.deviceName.startsWith("MB-HW")) {
                     timers += host.postDelayed(2000) { link.enableNotify(ch) }
                 } else {
@@ -113,5 +113,6 @@ class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
     override fun release() {
         timers.forEach { host.cancel(it) }
         timers.clear()
+        super.release()
     }
 }

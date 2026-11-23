@@ -17,7 +17,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * FTMS (0x1826) as spoken by Mobi machines (FtmsHandler in official app 4.5.17).
+ * FTMS (0x1826) as spoken by Mobi machines.
  *
  * Differences from what a generic FTMS client does:
  *  - "Set Target Resistance Level" is sent as `04 PP` with ONE byte PP = level × 10
@@ -26,8 +26,8 @@ import kotlin.math.roundToInt
  *  - "Request Control" (`00`) is written first, before subscribing to anything.
  *  - Supported Resistance Level Range (2AD6) min/max are SINT16 × 0.1.
  *  - Cross Trainer Data (2ACE) uses a 2-byte flags field on most Mobi ellipticals instead of
- *    the 3 bytes required by the spec ("MB-E1010" / "Fibonacci" use 3). The official parser
- *    picks whichever size makes the payload length add up; this one does the same.
+ *    the 3 bytes required by the spec ("MB-E1010" / "Fibonacci" use 3). This parser
+ *    picks whichever size makes the payload length add up.
  *  - Start = `07`, Stop = `08 01`, Pause = `08 02`.
  */
 class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
@@ -46,8 +46,8 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
         if (cp == null) {
             logRes(R.string.warn_no_2ad9)
         } else {
-            // The official app never subscribes to the control point. Spec-compliant machines
-            // require it before accepting writes, Mobi machines do not care, so enable it when offered.
+            // Mobi machines accept writes without a control-point subscription, so
+            // enable it when offered (spec-compliant machines require it first).
             if (cp.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) link.enableNotify(cp)
             logRes(R.string.log_ftms_request_control)
             link.write(cp, bytesOf(0x00))

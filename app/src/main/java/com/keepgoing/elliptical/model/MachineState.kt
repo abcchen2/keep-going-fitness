@@ -20,7 +20,7 @@ enum class ProtocolKind(@StringRes val labelRes: Int) {
     DEMO(R.string.protocol_demo),
 }
 
-/** User choice for protocol selection. AUTO mirrors the official detection order. */
+/** User choice for protocol selection. AUTO detects the protocol in priority order. */
 enum class ProtocolChoice(@StringRes val labelRes: Int, val kind: ProtocolKind?) {
     AUTO(R.string.choice_auto, null),
     V2(R.string.choice_v2, ProtocolKind.V2),
@@ -31,7 +31,7 @@ enum class ProtocolChoice(@StringRes val labelRes: Int, val kind: ProtocolKind?)
 
 /**
  * How the FTMS "Set Target Resistance Level" (op code 0x04) parameter is encoded.
- * The official app sends a single byte = level × 10 (FTMS v1.0 UINT8, 0.1 resolution).
+ * A single byte = level × 10 (FTMS v1.0 UINT8, 0.1 resolution).
  * Generic FTMS apps usually send SINT16, which these machines misinterpret.
  */
 enum class FtmsResistanceEncoding(@StringRes val labelRes: Int) {
@@ -98,8 +98,8 @@ data class FoundDevice(
 
 /**
  * Calorie formula. Both are reimplemented in [com.keepgoing.elliptical.workout.CalorieModel]
- * from the formulas and constants of SportStateMachineToolKt (official app 4.5.17), so totals
- * match what owners saw in the official app. Documented in docs/PROTOCOL.en.md §7.
+ * from the formulas and constants observed from the machines' own behaviour, so totals
+ * match what owners saw on the machine. Documented in docs/PROTOCOL.en.md §7.
  */
 enum class CalorieAlgorithm(@StringRes val labelRes: Int) {
     OFFICIAL_NEW(R.string.calorie_new),

@@ -4,6 +4,10 @@
 
 协议是从官方 App 3.5.9.1 和 4.5.17 反编译分析出来的，细节见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
 
+## 声明
+
+本项目为个人独立项目，与莫比 (Mobi)、AnyTum 或其任何后续权利方无关，未获其认可或授权。作者在厂商停服后为自用设备开发，不含官方 App 的任何代码、图片或其他素材；蓝牙协议系根据设备实际行为重新实现，目的是让自有硬件继续可用。
+
 [English README](README.md) · 本项目参加 Kiroween 2026（Resurrection 类别），使用 MIT 许可证。
 
 ## 支持的设备

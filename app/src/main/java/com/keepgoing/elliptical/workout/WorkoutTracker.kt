@@ -27,7 +27,7 @@ import org.json.JSONObject
  *  - Accumulation happens in a single 1 Hz loop driven by the real elapsed time
  *    (SystemClock), never inside BLE notification callbacks. Several notifications per
  *    second therefore cannot multiply the totals.
- *  - Cadence older than [STALE_MS] counts as 0 (official app: zeroMovementData after 5 s),
+ *  - Cadence older than [STALE_MS] counts as 0 (no movement for 5 s),
  *    so a stale value cannot keep adding distance/calories after the user stops.
  *  - Machine-reported totals (V2 0x8813, FTMS) are running counters. Only their increase
  *    since the previous tick is added; resets and implausible jumps are ignored.
@@ -50,6 +50,12 @@ class WorkoutTracker(
     private val main = Handler(Looper.getMainLooper())
     private var lastTick = 0L
     private var running = false
+    /**
+     * Set by [finish]: the user ended the workout on purpose, so the next pedal
+     * stroke must not auto-start a new one. Cleared once pedalling stops (RPM stale),
+     * so a fresh pedal stroke after a pause still auto-starts like before.
+     */
+    private var autoStartSuppressed = false
 
     private var activeMs = 0L
     private var idleMs = 0L
@@ -118,6 +124,9 @@ class WorkoutTracker(
     fun finish() {
         val st = _stats.value.status
         if (st == WorkoutStatus.IDLE || st == WorkoutStatus.FINISHED) return
+        // The user ended this workout on purpose: do not let the next pedal stroke
+        // auto-start a new one right after the summary is closed.
+        autoStartSuppressed = true
         publish(WorkoutStatus.FINISHED, machine())
         val s = _stats.value
         logRes(R.string.log_workout_finished, s.activeSec, s.distanceM, s.calories)
@@ -125,7 +134,7 @@ class WorkoutTracker(
         if (s.activeSec >= MIN_RECORD_SEC) saveRecord(s)
     }
 
-    /** From FINISHED back to IDLE (pedalling will then start a new workout automatically). */
+    /** From FINISHED back to IDLE. Pedalling alone does not restart a workout right after an explicit finish; it auto-starts again only after pedalling has stopped and resumed. */
     fun reset() {
         if (_stats.value.status != WorkoutStatus.FINISHED) return
         resetAccumulators()
@@ -157,9 +166,14 @@ class WorkoutTracker(
         val dCal = calorieCounter.step(m.deviceCalories, counting, dt)
 
         when (status) {
-            WorkoutStatus.IDLE -> if (rpmFresh) {
-                logRes(R.string.log_auto_start)
-                start()
+            WorkoutStatus.IDLE -> {
+                if (!rpmFresh) {
+                    // Pedalling stopped: a later pedal stroke may auto-start again.
+                    autoStartSuppressed = false
+                } else if (!autoStartSuppressed) {
+                    logRes(R.string.log_auto_start)
+                    start()
+                }
             }
             WorkoutStatus.AUTO_PAUSED -> if (rpmFresh) {
                 logRes(R.string.log_auto_resume)

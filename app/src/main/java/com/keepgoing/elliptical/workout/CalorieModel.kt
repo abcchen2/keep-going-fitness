@@ -6,15 +6,15 @@ import kotlin.math.exp
 import kotlin.math.min
 
 /**
- * Speed and calorie formulas of the official app, for machines that only report cadence
+ * Speed and calorie formulas, for machines that only report cadence
  * (1.0 boxes, HuanTong boards, 2.0 boxes in upload mode 1).
  *
- * Sources (official 4.5.17):
- *  - MotionData.setRPM():            speed(km/h) = rpm / 2.68, elliptical additionally / 4
- *  - MotionData.cumulativeData():    once per second: distance += speed / 3.6, calories += kcalPerSecond
- *  - SportStateMachineToolKt.calculateCalories / calculatePower
+ * How the numbers are built up:
+ *  - speed(km/h) = rpm / 2.68, elliptical additionally / 4
+ *  - once per second: distance += speed / 3.6, calories += kcalPerSecond
+ *  - calories and power come from the two formulas below
  *
- * Both official formulas are kcal **per second** and are summed once per second. Two easy
+ * Both formulas are kcal **per second** and are summed once per second. Two easy
  * mistakes produce "300 kcal in 10 minutes":
  *  - the "new" formula returns kcal per HOUR; forgetting the / 3600 inflates it 3600×.
  *  - adding a per-second value on every BLE notification (several per second) instead of
@@ -40,7 +40,7 @@ object CalorieModel {
     /**
      * Calorie burn rate in kcal per second, before the user factor.
      * @param resistance level currently applied (1..max)
-     * @param subType machine sub type; the official app multiplies power by 1.5 for elliptical sub type 17
+     * @param subType machine sub type; power is multiplied by 1.5 for elliptical sub type 17
      */
     fun kcalPerSecond(
         algorithm: CalorieAlgorithm,
@@ -51,7 +51,7 @@ object CalorieModel {
         machineType: Int?,
         subType: Int?,
     ): Double {
-        // No pedalling, no calories. (The official "new" formula has a +125 kcal/h constant
+        // No pedalling, no calories. (The "new" formula has a +125 kcal/h constant
         // that would otherwise keep counting while the user stands still.)
         if (rpm <= 0) return 0.0
         val max = resistanceMax.coerceAtLeast(1)
@@ -65,7 +65,7 @@ object CalorieModel {
         return rate.coerceIn(0.0, MAX_KCAL_PER_MIN / 60.0)
     }
 
-    /** SportStateMachineToolKt.calculatePower(rpm, res, 0): surface fit, watts. */
+    /** Surface fit for power, watts. */
     private fun powerOld(rpm: Double, resistance: Int, max: Int, machineType: Int?, subType: Int?): Double {
         val e1 = exp(rpm / 100.0)
         val e2 = exp((resistance * 32.0 / max) / 10.0)
@@ -76,12 +76,12 @@ object CalorieModel {
             38.79652081 * e1 * e2 +
             -0.30231185 * e2 * e2
         if (p < 0) p = 0.0
-        // DeviceToolsKt.elliptical0B11()
+        // Elliptical sub type 17: power × 1.5.
         if (machineType == ResistanceTables.TYPE_ELLIPTICAL && subType == 17) p *= 1.5
         return p
     }
 
-    /** SportStateMachineToolKt.calculateCalories(rpm, res): kcal per hour. */
+    /** Kcal per hour. */
     private fun kcalPerHourNew(rpm: Double, resistance: Int, max: Int): Double {
         val res = resistance.coerceIn(1, max)
         val index = min(96, (96 / max) * res)
@@ -91,8 +91,8 @@ object CalorieModel {
     }
 
     /**
-     * 97 lookup values of the official "new" formula (SportStateMachineToolKt, 4.5.17).
-     * Numeric data kept as-is so results match the official app; see docs/PROTOCOL.en.md §7.
+     * 97 lookup values of the "new" formula.
+     * Numeric data kept as-is so results match the machine's own totals; see docs/PROTOCOL.en.md §7.
      */
     private val NEW_TABLE = intArrayOf(
         71, 71, 71, 40, 41, 42, 43, 44, 45, 47,

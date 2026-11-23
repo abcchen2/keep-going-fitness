@@ -13,7 +13,7 @@ import java.util.UUID
 /**
  * Mobi "2.0" box (GATT service 0x8800).
  *
- * Resistance control, as implemented by V2Handler.bleVer0x02Control() in the official app:
+ * Resistance control:
  *  1. Write `11 82 07` to 0x88FF once per connection ("unlock write permission").
  *     Without this the box silently ignores every 0x880F write.
  *  2. Write `02 LL VV` to 0x880F, where VV is the level and LL is the number of
@@ -22,7 +22,7 @@ import java.util.UUID
  *  3. The machine echoes the active level on 0x8812 (notify/read).
  *
  * Start/pause/stop (`04` / `05` / `03` on 0x880F) are only sent when bit 1 of 0x8801[0] is set,
- * same condition as V2Handler.setCurMachineStatus().
+ * which is also when the machine reports that it needs them.
  */
 class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
     override val kind = ProtocolKind.V2

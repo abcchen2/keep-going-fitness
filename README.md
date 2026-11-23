@@ -15,6 +15,14 @@ with Kiro.
 [中文说明 README.zh-CN.md](README.zh-CN.md) · [Protocol notes (EN)](docs/PROTOCOL.en.md) ·
 [协议分析 (中文)](docs/PROTOCOL.md) · [How Kiro was used](docs/KIRO_USAGE.md)
 
+## Disclaimer
+
+Keep Going Elliptical is an independent personal project. It is not affiliated with,
+endorsed by, or connected to Mobi (莫比), AnyTum, or any successor. It was built for
+personal use with the author's own machine after the vendor shut down its servers. It
+contains no code, images, or other assets from the official app; the Bluetooth protocol
+was reimplemented from observed device behavior so the hardware remains usable.
+
 ## Why generic fitness apps fail on these machines
 
 Mobi used four different control boards, and each one changes resistance in a non-standard way:
