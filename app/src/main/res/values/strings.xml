@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order. -->
-<resources>
+<!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order.
+     The iOS app (ios/) uses these files too: scripts/gen-ios-strings.ps1 converts them. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Keep Going Elliptical</string>
     <string name="app_subtitle">Control your elliptical directly over Bluetooth, no login needed</string>
 

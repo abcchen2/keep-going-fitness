@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。 -->
-<resources>
+<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。
+     iOS 版（ios/）也使用这两份文件，由 scripts/gen-ios-strings.ps1 转换。 -->
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">椭圆机续命</string>
     <string name="app_subtitle">Keep Going Elliptical · 无需登录，直连椭圆机调阻力</string>
 
