@@ -6,10 +6,17 @@ private let holdToFinishSec = 1.2
 
 /// Workout page while connected (port of ui/WorkoutScreen.kt): session bar, timer, six metrics,
 /// resistance card and the pause / hold-to-finish buttons. No tab bar.
+/// Target minutes / cadence come from RootView (quick start or the Sport banner),
+/// mirroring the Android LandscapeWorkout target display.
 struct WorkoutScreen: View {
+    let targetMinutes: Int
+    let targetRpm: Int
+    let onTargetRpmChange: (Int) -> Void
+
     @EnvironmentObject private var controller: EllipticalController
     @EnvironmentObject private var workout: WorkoutTracker
     @State private var showDetails = false
+    @State private var showRpmTarget = false
 
     var body: some View {
         let state = controller.state
@@ -18,7 +25,8 @@ struct WorkoutScreen: View {
             SessionBar(state: state, onDetails: { showDetails = true }, onDisconnect: { controller.disconnect() })
             ScrollView {
                 VStack(spacing: 16) {
-                    TimerView(stats: stats)
+                    TimerView(stats: stats, targetMinutes: targetMinutes)
+                    CadenceTargetBar(state: state, targetRpm: targetRpm, onTap: { showRpmTarget = true })
                     DarkCard(padding: 16) { LiveMetrics(stats: stats, state: state) }
                     if state.protocolKind == .demo {
                         DemoRow()
@@ -40,6 +48,12 @@ struct WorkoutScreen: View {
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showDetails) {
             DeviceDetails(state: state, stats: stats) { showDetails = false }
+        }
+        .sheet(isPresented: $showRpmTarget) {
+            RpmTargetSheet(targetRpm: targetRpm, onSelect: { rpm in
+                onTargetRpmChange(rpm)
+                showRpmTarget = false
+            }, onClose: { showRpmTarget = false })
         }
     }
 }
@@ -90,6 +104,7 @@ private struct SessionBar: View {
 
 private struct TimerView: View {
     let stats: WorkoutStats
+    let targetMinutes: Int
 
     var body: some View {
         let paused = stats.status != .running
@@ -104,9 +119,95 @@ private struct TimerView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .opacity(paused ? 0.45 : 1)
+            if targetMinutes > 0 {
+                Text(L("workout_target_time", Format.duration(targetMinutes * 60)))
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textSecondary)
+                    .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
+    }
+}
+
+/// Cadence target bar (port of the Android LandscapeWorkout TargetBar):
+/// gradient fill + yellow dot at the current cadence, caption below, tap to
+/// change the target cadence. Progress is live cadence / target, clamped 0...1.
+private struct CadenceTargetBar: View {
+    let state: MachineState
+    let targetRpm: Int
+    let onTap: () -> Void
+
+    var body: some View {
+        let now = monotonicMs()
+        let liveRpm = state.rpm.flatMap { $0 > 0 && now - state.rpmUpdatedAt <= 5000 ? $0 : nil } ?? 0
+        let progress = targetRpm > 0 ? min(max(liveRpm / Double(targetRpm), 0), 1) : 0
+        Button(action: onTap) {
+            VStack(spacing: 4) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                        LinearGradient(
+                            colors: [Theme.accent, Theme.green],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .frame(width: max(geo.size.width * progress, progress > 0 ? 10 : 0))
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 22, height: 22)
+                            .offset(x: max(geo.size.width * progress - 11, 0))
+                    }
+                }
+                .frame(height: 10)
+                Text(L("workout_standard_rpm") + " \(targetRpm) rpm · " + Format.zero(liveRpm))
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Target-cadence picker: same options as Android (40 / 50 / 60 / 70 / 80 rpm).
+private struct RpmTargetSheet: View {
+    let targetRpm: Int
+    let onSelect: (Int) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationView {
+            List([40, 50, 60, 70, 80], id: \.self) { rpm in
+                Button(action: { onSelect(rpm) }) {
+                    HStack {
+                        Text("\(rpm) rpm")
+                            .foregroundColor(Theme.text)
+                        Spacer()
+                        if rpm == targetRpm {
+                            Image(systemName: "checkmark")
+                                .foregroundColor(Theme.accent)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(L("workout_standard_rpm"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("action_cancel"), action: onClose).foregroundColor(Theme.accent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
 

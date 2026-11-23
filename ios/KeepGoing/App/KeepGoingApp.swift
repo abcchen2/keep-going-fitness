@@ -25,10 +25,10 @@ struct RootView: View {
 
     @State private var page: Page = .tabs
     @State private var tab = 0
-    // Target minutes from a quick start or the Sport banner; kept for the
-    // target-time countdown, which is not ported yet (the Swift tracker has
-    // no target support), so it is not passed anywhere for now.
+    // Target from a quick start or the Sport banner; shown on the workout
+    // page (target time under the timer, cadence target bar).
     @State private var targetMinutes = 0
+    @State private var targetRpm = 60
     @State private var homeAutoScanned = false
     @State private var toast: String? = nil
     @State private var toastWorkItem: DispatchWorkItem? = nil
@@ -36,6 +36,11 @@ struct RootView: View {
     private enum Page { case tabs, workout, summary, advanced }
 
     var body: some View {
+        // Today's calories: finished records from today plus the live session.
+        let todayStartMs = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+        let sessionActive = workout.stats.status == .running || workout.stats.status == .paused || workout.stats.status == .autoPaused
+        let todayKcal = workout.history.filter { $0.startedAt >= todayStartMs }.reduce(0.0) { $0 + $1.calories }
+            + (sessionActive ? workout.stats.calories : 0)
         ZStack(alignment: .bottom) {
             Group {
                 switch page {
@@ -54,10 +59,15 @@ struct RootView: View {
                         .tabItem { Label(L("nav_home"), systemImage: "house") }
                         .tag(0)
                         SportTab(
+                            state: controller.state,
+                            todayKcal: todayKcal,
+                            running: workout.stats.status == .running || workout.stats.status == .autoPaused,
+                            runningTime: Format.duration(workout.stats.activeSec),
+                            targetMinutes: targetMinutes,
+                            onTargetChange: { targetMinutes = $0 },
+                            onFreeRide: { enterWorkout() },
                             onGoHome: { tab = 0 },
-                            onShowToast: { showToast($0) },
-                            onOpenAdvanced: { page = .advanced },
-                            onFreeRide: { enterWorkout() }
+                            onOpenSettings: { tab = 2 }
                         )
                         .tabItem { Label(L("nav_sport"), systemImage: "bolt") }
                         .tag(1)
@@ -66,7 +76,11 @@ struct RootView: View {
                             .tag(2)
                     }
                 case .workout:
-                    WorkoutScreen()
+                    WorkoutScreen(
+                        targetMinutes: targetMinutes,
+                        targetRpm: targetRpm,
+                        onTargetRpmChange: { targetRpm = $0 }
+                    )
                 case .summary:
                     SummaryScreen()
                 case .advanced:
