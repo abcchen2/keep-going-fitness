@@ -63,6 +63,10 @@ $env:JAVA_HOME="C:\Program Files\jdk17"
 
 最低支持 Android 8.0 (API 26)。Android 11 及以下扫描蓝牙需要定位权限，并且要打开系统定位开关。
 
+## ESP32 圆屏固件
+
+微雪 ESP32-S3-Touch-AMOLED-1.75C 固件在本仓库内用 PlatformIO 独立构建，与 Android App 共用 BLE 协议文档。[固件源码与构建说明](firmware/elliptical-amoled/README.md) · [界面设计与原型图](docs/elliptical-amoled/椭圆机圆屏界面设计说明.md)
+
 ## 代码结构
 
 ```

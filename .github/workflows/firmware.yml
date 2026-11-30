@@ -1,0 +1,36 @@
+name: ESP32 firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/elliptical-amoled/**'
+      - '.github/workflows/firmware.yml'
+  pull_request:
+    paths:
+      - 'firmware/elliptical-amoled/**'
+      - '.github/workflows/firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware/elliptical-amoled
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test protocol and workout counters
+        run: |
+          c++ -std=c++17 test/protocol_workout.cpp src/ftms.cpp -o "$RUNNER_TEMP/protocol_workout"
+          "$RUNNER_TEMP/protocol_workout"
+      - name: Build firmware
+        run: |
+          python -m pip install platformio==6.2.0
+          python -m platformio run

@@ -83,6 +83,10 @@ $env:JAVA_HOME="C:\Program Files\jdk17"; .\gradlew.bat assembleDebug   # Windows
 APK: `app/build/outputs/apk/debug/app-debug.apk`. CI (`.github/workflows/android.yml`) builds every
 push; pushing a `v*` tag publishes the APK as a release.
 
+## ESP32 round display
+
+The Waveshare ESP32-S3-Touch-AMOLED-1.75C firmware builds independently with PlatformIO. [Firmware and build instructions](firmware/elliptical-amoled/README.md) · [UI design and prototypes](docs/elliptical-amoled/椭圆机圆屏界面设计说明.md)
+
 ## Project layout
 
 ```
