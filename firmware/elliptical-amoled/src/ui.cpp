@@ -13,6 +13,8 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
 constexpr uint16_t kBlack = RGB565_BLACK;
 constexpr uint16_t kWhite = RGB565_WHITE;
 constexpr uint16_t kLime = rgb(0xCC, 0xFF, 0x33);
+constexpr uint16_t kLimeDim = rgb(0x8F, 0xB3, 0x24);
+constexpr uint16_t kAmber = rgb(0xFF, 0xB7, 0x4D);
 constexpr uint16_t kLightGray = rgb(0xB4, 0xBA, 0xC2);
 constexpr uint16_t kMidGray = rgb(0x9A, 0xA0, 0xA8);
 constexpr uint16_t kCard = rgb(0x18, 0x1A, 0x1D);
@@ -125,7 +127,7 @@ void drawDeviceCard(Arduino_GFX& gfx, const ScannedDevice& device, int slot, boo
   const String subtitle = String(device.preferred ? "椭圆机" : "蓝牙设备") + " · 信号" + signalText(device.rssi);
   drawTextTop(gfx, 72, y + 55, subtitle, kFont20, secondary);
   drawSignal(gfx, 366, y + 62, device.rssi, recommended ? kBlack : kLime,
-             recommended ? kLime : kDisabled);
+             recommended ? kLimeDim : kDisabled);
 }
 
 void drawPillButton(Arduino_GFX& gfx, const String& text, bool scanning, bool back) {
@@ -143,7 +145,7 @@ void drawPillButton(Arduino_GFX& gfx, const String& text, bool scanning, bool ba
   } else if (scanning) {
     gfx.fillRoundRect(start + 3, iconY - 10, 20, 20, 3, kWhite);
   } else {
-    gfx.drawArc(start + 13, iconY, 11, 8, 35, 320, kWhite);
+    gfx.fillArc(start + 13, iconY, 11, 8, 35, 320, kWhite);
     gfx.fillTriangle(start + 20, iconY - 12, start + 25, iconY - 4, start + 16, iconY - 3, kWhite);
   }
   const int top = 360 + (68 - (metrics.bottom - metrics.top)) / 2;
@@ -155,7 +157,7 @@ void drawValueUnit(Arduino_GFX& gfx, int centerX, int top, const String& value,
   const TextMetrics valueMetrics = measureText(value, valueFont);
   const int totalWidth = valueMetrics.width + 8 + measureText(unit, kFont20).width;
   const int start = centerX - totalWidth / 2;
-  const int baseline = top - valueMetrics.top;
+  const int baseline = top - fontCapTop(valueFont);
   drawText(gfx, start, baseline, value, valueFont, kWhite);
   drawText(gfx, start + valueMetrics.width + 8, baseline, unit, kFont20, kMidGray);
 }
@@ -197,15 +199,15 @@ String formatDistance(float value) {
 
 void drawBottomValue(Arduino_GFX& gfx, int centerX, const String& value) {
   if (measureText(value, kFont30).width <= 82) {
-    drawTextCentered(gfx, centerX, 366, value, kFont30, kWhite);
+    drawNumberCentered(gfx, centerX, 366, value, kFont30, kWhite);
   } else {
-    drawTextCentered(gfx, centerX, 372, value, kFont20, kWhite);
+    drawNumberCentered(gfx, centerX, 372, value, kFont20, kWhite);
   }
 }
 
 void drawResistanceRing(Arduino_GFX& gfx, const WorkoutView& view) {
-  const int segments = constrain(view.maxResistance - view.minResistance + 1, 1, 40);
-  const int active = view.resistance < 0 ? 0 : constrain(view.resistance - view.minResistance + 1, 0, segments);
+  const int segments = constrain(view.maxResistance, 1, 40);
+  const int active = view.resistance < 0 ? 0 : constrain(view.resistance, 0, segments);
   const float step = 270.0f / segments;
   const float gap = min(1.3f, step * 0.22f);
   for (int i = 0; i < segments; ++i) {
@@ -215,20 +217,37 @@ void drawResistanceRing(Arduino_GFX& gfx, const WorkoutView& view) {
 }
 
 void drawStatusBar(Arduino_GFX& gfx, const WorkoutView& view) {
-  String status = view.error.length() ? view.error : (view.active ? "运动中" : (view.paused ? "已暂停" : "点中央开始"));
-  status = fitText(status, kFont21, 132);
+  String status;
+  uint16_t dotColor = kMidGray;
+  if (view.error.length()) {
+    status = view.error;
+    dotColor = kAmber;
+  } else if (view.reconnecting) {
+    status = "断线重连中";
+    dotColor = kAmber;
+  } else if (view.active) {
+    status = "运动中";
+    dotColor = kLime;
+  } else if (view.autoPaused) {
+    status = "自动暂停";
+  } else if (view.paused) {
+    status = "已暂停";
+  } else {
+    status = "点中央开始";
+  }
+  status = fitText(status, kFont21, 138);
   const String battery = view.batteryPercent >= 0 ? String(view.batteryPercent) + "%" : "--%";
   const int statusWidth = measureText(status, kFont21).width;
   const int batteryWidth = measureText(battery, kFont21).width;
   const int totalWidth = 12 + 8 + statusWidth + 28 + batteryWidth;
   int x = 233 - totalWidth / 2;
-  gfx.fillCircle(x + 6, 48, 6, view.active ? kLime : kMidGray);
+  gfx.fillCircle(x + 6, 48, 6, dotColor);
   x += 20;
-  drawTextTop(gfx, x, 37, status, kFont21, kLightGray);
+  drawTextTop(gfx, x, 37, status, kFont21, view.reconnecting || view.error.length() ? kAmber : kLightGray);
   x += statusWidth + 28;
   drawTextTop(gfx, x, 37, battery, kFont21, kLightGray);
 }
-}
+}  // namespace
 
 int uiDeviceIndexAt(const BleState& state, bool otherPage, int page, int slot) {
   int indices[2] = {-1, -1};
@@ -255,10 +274,10 @@ void uiDrawScan(Arduino_GFX& gfx, const BleState& state, bool otherPage, int pag
     title = "正在连接";
   } else if (state.scanning) {
     title = "正在扫描";
-  } else if (state.status == "连接失败" || state.status == "连接已断开") {
-    title = state.status;
   } else if (state.lastError.length()) {
-    title = fitText(state.status, kFont32, 240);
+    title = fitText(state.lastError, kFont32, 260);
+  } else if (state.status == "连接失败" || state.status == "连接已断开" || state.status == "蓝牙不可用") {
+    title = state.status;
   } else if (state.deviceCount == 0) {
     title = "未找到设备";
   } else {
@@ -282,6 +301,8 @@ void uiDrawScan(Arduino_GFX& gfx, const BleState& state, bool otherPage, int pag
     if (others > 0) drawTextCentered(gfx, 233, 313, "其他设备 " + String(others) + " 个 ›", kFont22, kMidGray);
   } else if (page + 1 < uiOtherPageCount(state)) {
     drawTextCentered(gfx, 233, 313, "下一批 ›", kFont22, kMidGray);
+  } else if (uiOtherPageCount(state) > 1) {
+    drawTextCentered(gfx, 233, 313, "第一批 ›", kFont22, kMidGray);
   } else {
     drawTextCentered(gfx, 233, 313, "没有更多了", kFont22, kMidGray);
   }
@@ -293,17 +314,18 @@ void uiDrawWorkout(Arduino_GFX& gfx, const WorkoutView& view) {
   gfx.fillScreen(kBlack);
   drawResistanceRing(gfx, view);
   drawStatusBar(gfx, view);
-  drawTextCentered(gfx, 233, 70, formatTime(view.elapsedSeconds), kFont66, kWhite);
+  drawNumberCentered(gfx, 233, 70, formatTime(view.elapsedSeconds), kFont66, kWhite);
 
-  const bool canDecrease = view.canSetResistance && view.resistance > view.minResistance;
-  const bool canIncrease = view.canSetResistance && view.resistance >= 0 && view.resistance < view.maxResistance;
+  const bool canDecrease = !view.reconnecting && view.canSetResistance && view.resistance > view.minResistance;
+  const bool canIncrease = !view.reconnecting && view.canSetResistance && view.resistance >= 0 &&
+                           view.resistance < view.maxResistance;
   gfx.fillCircle(82, 217, 48, canDecrease ? kButton : kCard);
   gfx.fillRoundRect(64, 215, 36, 4, 2, canDecrease ? kWhite : kDisabled);
   gfx.fillCircle(384, 217, 48, canIncrease ? kLime : kCard);
   gfx.fillRoundRect(366, 215, 36, 4, 2, canIncrease ? kBlack : kDisabled);
   gfx.fillRoundRect(382, 199, 4, 36, 2, canIncrease ? kBlack : kDisabled);
 
-  drawTextCentered(gfx, 233, 146, formatInt(view.resistance), kFont128, kLime);
+  drawNumberCentered(gfx, 233, 146, formatInt(view.resistance), kFont128, kLime);
   drawTextCentered(gfx, 233, 270, "阻力 / " + String(view.maxResistance), kFont22, kLightGray);
 
   drawValueUnit(gfx, 143, 302, formatInt(view.sample.rpm), "RPM", kFont46);

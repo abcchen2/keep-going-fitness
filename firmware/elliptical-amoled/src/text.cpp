@@ -43,8 +43,14 @@ const FontGlyph* findGlyph(const EmbeddedFont& font, uint16_t codepoint) {
       high = middle - 1;
     }
   }
+  if (codepoint == static_cast<uint16_t>('?')) return nullptr;
   return findGlyph(font, static_cast<uint16_t>('?'));
 }
+}
+
+int fontCapTop(const EmbeddedFont& font) {
+  const FontGlyph* zero = findGlyph(font, static_cast<uint16_t>('0'));
+  return zero ? zero->yOffset : 0;
 }
 
 TextMetrics measureText(const String& text, const EmbeddedFont& font) {
@@ -107,6 +113,11 @@ void drawTextTop(Arduino_GFX& gfx, int x, int top, const String& text, const Emb
 void drawTextCentered(Arduino_GFX& gfx, int centerX, int top, const String& text, const EmbeddedFont& font, uint16_t color) {
   const TextMetrics metrics = measureText(text, font);
   drawText(gfx, centerX - metrics.width / 2, top - metrics.top, text, font, color);
+}
+
+void drawNumberCentered(Arduino_GFX& gfx, int centerX, int top, const String& text, const EmbeddedFont& font, uint16_t color) {
+  const TextMetrics metrics = measureText(text, font);
+  drawText(gfx, centerX - metrics.width / 2, top - fontCapTop(font), text, font, color);
 }
 
 void drawTextRight(Arduino_GFX& gfx, int rightX, int top, const String& text, const EmbeddedFont& font, uint16_t color) {

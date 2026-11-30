@@ -13,8 +13,6 @@ XPowersPMU pmu;
 }
 
 bool Power::begin() {
-  Wire.begin(board::kI2cSda, board::kI2cScl);
-  Wire.setTimeOut(50);
   if (!pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, board::kI2cSda, board::kI2cScl)) {
     Serial.println("[PMU] AXP2101 unavailable; battery percentage disabled");
     return false;

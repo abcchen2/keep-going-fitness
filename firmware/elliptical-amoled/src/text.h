@@ -36,8 +36,10 @@ extern const EmbeddedFont kFont66;
 extern const EmbeddedFont kFont128;
 
 TextMetrics measureText(const String& text, const EmbeddedFont& font);
+int fontCapTop(const EmbeddedFont& font);
 String fitText(const String& text, const EmbeddedFont& font, int maxWidth);
 void drawText(Arduino_GFX& gfx, int x, int baseline, const String& text, const EmbeddedFont& font, uint16_t color);
 void drawTextTop(Arduino_GFX& gfx, int x, int top, const String& text, const EmbeddedFont& font, uint16_t color);
 void drawTextCentered(Arduino_GFX& gfx, int centerX, int top, const String& text, const EmbeddedFont& font, uint16_t color);
+void drawNumberCentered(Arduino_GFX& gfx, int centerX, int top, const String& text, const EmbeddedFont& font, uint16_t color);
 void drawTextRight(Arduino_GFX& gfx, int rightX, int top, const String& text, const EmbeddedFont& font, uint16_t color);

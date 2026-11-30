@@ -4,12 +4,13 @@
 
 namespace {
 constexpr uint32_t kScanDurationMs = 12000;
+constexpr int kMaxReconnectAttempts = 3;
 constexpr uint16_t kFtmsService = 0x1826;
 constexpr uint16_t kV2Service = 0x8800;
 constexpr uint16_t kV1Services[] = {0xFFE0, 0xFFF0, 0xFFC0};
 constexpr uint16_t kV1NotifyIds[] = {0xFFE4, 0xFFE1, 0xFFEA, 0xFFF4, 0xFFEB};
 constexpr uint16_t kPreferredServices[] = {0x8800, 0x1826, 0xFFF0, 0xFFE0, 0xFFC0};
-constexpr int kHuanTongWeightKg = 89;
+constexpr int kHuanTongWeightKg = 70;
 
 Ble bleInstance;
 
@@ -55,7 +56,8 @@ bool hasMbInName(const String& name) {
 bool hasPreferredName(const String& name) {
   String upper = name;
   upper.toUpperCase();
-  return upper.startsWith("MOBI") || upper.startsWith("MB-") || hasMbInName(name);
+  return upper.startsWith("MOBI") || upper.startsWith("MOBEE") ||
+         upper.startsWith("FIBONACCI") || upper.startsWith("MB-") || hasMbInName(name);
 }
 
 void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data, size_t length, bool) {
@@ -85,7 +87,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
  private:
   uint32_t connectionId_;
 };
-}
+}  // namespace
 
 Ble& ble = bleInstance;
 
@@ -97,6 +99,7 @@ void Ble::begin() {
     Serial.println("[BLE] event queue allocation failed");
   }
   NimBLEDevice::init("EllipticalRound");
+  NimBLEDevice::setMTU(128);
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setScanCallbacks(new ScanCallbacks());
@@ -107,7 +110,7 @@ void Ble::begin() {
 }
 
 void Ble::startScan() {
-  if (state.scanning || state.connected || state.connecting) return;
+  if (state.scanning || state.connected || state.connecting || state.reconnecting) return;
   pendingConnectIndex_ = -1;
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->stop();
@@ -174,6 +177,11 @@ void Ble::loop() {
       processDisconnect(event.client, event.connectionId);
     }
   }
+  const uint32_t now = millis();
+  if (disconnectRequestedAtMs_ && now - disconnectRequestedAtMs_ >= 2000 && client_ && !client_->isConnected()) {
+    processDisconnect(client_, activeConnectionId_);
+  }
+
   const bool scanCompleted = scanEnded_;
   if (scanQueue_) {
     BleScanEvent event;
@@ -186,10 +194,29 @@ void Ble::loop() {
     }
   }
 
-  const uint32_t now = millis();
   if (pendingConnectIndex_ >= 0) {
     pendingConnectIndex_ = -1;
+    userDisconnect_ = false;
+    reconnectAttempts_ = 0;
+    restoreResistanceOnConnect_ = false;
     connectToAddress(pendingAddress_, pendingName_);
+    return;
+  }
+  if (state.reconnecting && !client_ && !state.connecting && static_cast<int32_t>(now - reconnectAtMs_) >= 0) {
+    if (!connectToAddress(lastConnectedAddress_, lastConnectedName_)) {
+      if (reconnectAttempts_ < kMaxReconnectAttempts) {
+        ++reconnectAttempts_;
+        state.reconnecting = true;
+        state.status = "断线重连中";
+        reconnectAtMs_ = millis() + static_cast<uint32_t>(reconnectAttempts_) * 1500;
+        Serial.printf("[BLE] reconnect attempt %d scheduled\n", reconnectAttempts_);
+      } else {
+        state.reconnecting = false;
+        restoreResistanceOnConnect_ = false;
+        state.status = "连接已断开";
+        setError("重连失败，已断开");
+      }
+    }
     return;
   }
   if (scanCompleted) {
@@ -213,17 +240,9 @@ void Ble::loop() {
     htLastHeartbeatMs_ = now;
     writeHuanTongResistance();
   }
-  if (ftmsPendingOpcode_ != 0xFF && now - ftmsPendingSinceMs_ >= 2500) {
-    uint8_t operation = ftmsPendingOpcode_;
-    ftmsPendingOpcode_ = 0xFF;
-    if (operation == ftms::kOpRequestControl && ftmsRetriedAfterDenied_) operation = ftmsLastCommand_[0];
-    if (operation == ftms::kOpSetResistance) {
-      state.targetResistance = previousTargetResistance_;
-      setError("阻力未确认");
-    } else {
-      workoutEvent_ = -1;
-      setError("控制未确认");
-    }
+  if (state.connected && state.reportedResistance >= 0 &&
+      (!state.resistanceCommandAtMs || now - state.resistanceCommandAtMs >= 1800)) {
+    state.targetResistance = constrain(state.reportedResistance, state.minResistance, state.maxResistance);
   }
   if (state.lastError.length() && static_cast<int32_t>(now - errorClearAtMs_) >= 0) {
     state.lastError = "";
@@ -255,31 +274,38 @@ void Ble::processScanEvent(const BleScanEvent& event) {
   const bool preferred = event.hasPreferredService || hasPreferredName(name);
 
   int index = -1;
+  bool existing = false;
   for (int i = 0; i < state.deviceCount; ++i) {
     if (state.devices[i].address == address) {
       index = i;
+      existing = true;
       break;
     }
   }
-  if (index < 0 && state.deviceCount >= BleState::kMaxDevices) {
+  if (!existing && state.deviceCount >= BleState::kMaxDevices) {
     const ScannedDevice& worst = state.devices[state.deviceCount - 1];
     const bool higherPriority = (mbPriority && !worst.mbPriority) ||
                                 (mbPriority == worst.mbPriority && preferred && !worst.preferred) ||
                                 (mbPriority == worst.mbPriority && preferred == worst.preferred && event.rssi > worst.rssi);
     if (!higherPriority) return;
     index = state.deviceCount - 1;
-  } else if (index < 0) {
+  } else if (!existing) {
     index = state.deviceCount++;
   }
 
   ScannedDevice& target = state.devices[index];
-  target.name = name.isEmpty() ? address : name;
+  if (!existing) target = ScannedDevice{};
+  if (!name.isEmpty()) {
+    target.name = name;
+  } else if (target.name.isEmpty()) {
+    target.name = address;
+  }
   target.address = address;
   target.bleAddress = event.bleAddress;
   target.rssi = event.rssi;
-  target.hasFtms = event.hasFtms;
-  target.mbPriority = mbPriority;
-  target.preferred = preferred;
+  target.hasFtms = target.hasFtms || event.hasFtms;
+  target.mbPriority = target.mbPriority || mbPriority || hasMbInName(target.name);
+  target.preferred = target.preferred || preferred || hasPreferredName(target.name);
 
   for (int i = 0; i < state.deviceCount; ++i) {
     for (int j = i + 1; j < state.deviceCount; ++j) {
@@ -299,7 +325,7 @@ void Ble::processScanEvent(const BleScanEvent& event) {
 
 void Ble::enqueueNotify(const NimBLEUUID& uuid, const uint8_t* data, size_t length) {
   if (!notifyQueue_ || !data || length == 0 || length > 64) return;
-  static const uint16_t kKnownIds[] = {0x2A19, 0x2A37, 0x2ACE, 0x2AD9, 0x2ADA,
+  static const uint16_t kKnownIds[] = {0x2A19, 0x2A37, 0x2ACE, 0x2AD2, 0x2AD9, 0x2ADA,
                                        0x880E, 0x8811, 0x8812, 0x8813, 0x88E1,
                                        0xFFE4, 0xFFE1, 0xFFEA, 0xFFF4, 0xFFEB, 0xFFF1};
   uint16_t id = 0;
@@ -319,7 +345,10 @@ void Ble::enqueueNotify(const NimBLEUUID& uuid, const uint8_t* data, size_t leng
 }
 
 bool Ble::connectToDevice(int index) {
-  if (client_ || state.connected || state.connecting || index < 0 || index >= state.deviceCount) return false;
+  if (client_ || state.connected || state.connecting || state.reconnecting ||
+      index < 0 || index >= state.deviceCount) {
+    return false;
+  }
   pendingConnectIndex_ = index;
   pendingAddress_ = state.devices[index].bleAddress;
   pendingName_ = state.devices[index].name;
@@ -333,9 +362,10 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
     NimBLEDevice::getScan()->stop();
     state.scanning = false;
   }
+  disconnectRequestedAtMs_ = 0;
   state.scanFinished = true;
   state.connecting = true;
-  state.status = "正在连接";
+  state.status = state.reconnecting ? "断线重连中" : "正在连接";
   state.lastError = "";
   Serial.printf("[BLE] connecting to %s (%s)\n", name.c_str(), address.toString().c_str());
 
@@ -355,8 +385,10 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
     activeConnectionId_ = 0;
     NimBLEDevice::deleteClient(failed);
     state.connecting = false;
-    state.status = "连接失败";
-    setError("请确认手机已断开");
+    if (!state.reconnecting) {
+      state.status = "连接失败";
+      setError("请确认手机已断开");
+    }
     return false;
   }
 
@@ -366,14 +398,20 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
   state.connected = false;
   state.connecting = true;
   state.protocol = ProtocolKind::None;
-  state.latest = ftms::Sample{};
+  state.machineType = 11;
+  state.subType = -1;
+  if (!restoreResistanceOnConnect_) {
+    state.latest = ftms::Sample{};
+    state.targetResistance = 8;
+  }
   state.reportedResistance = -1;
   state.machineBattery = -1;
   state.minResistance = 1;
   state.maxResistance = 25;
-  state.targetResistance = 8;
   state.canSetResistance = false;
   state.lastDataMs = 0;
+  state.rpmUpdatedAtMs = 0;
+  state.resistanceCommandAtMs = 0;
   v1HasFrame_ = false;
   v1PendingLevel_ = -1;
   v1Type_ = 0;
@@ -383,10 +421,7 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
   v2Magnets_ = 1;
   ftmsRetriedAfterDenied_ = false;
   ftmsLastCommandLength_ = 0;
-  ftmsPendingOpcode_ = 0xFF;
-  ftmsPendingSinceMs_ = 0;
   ftmsWorkoutStartMs_ = 0;
-  workoutEvent_ = 0;
 
   bool hasV2 = false;
   bool hasFfe0 = false;
@@ -442,10 +477,21 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
   configureStandardServices();
   if (!clientIsConnected()) return failConnection("连接已断开");
 
+  lastConnectedAddress_ = address;
+  lastConnectedName_ = name;
+  reconnectAttempts_ = 0;
+  state.reconnecting = false;
   state.connected = true;
   state.connecting = false;
   state.status = "已连接";
   Serial.printf("[BLE] connected using protocol %d\n", static_cast<int>(state.protocol));
+
+  if (restoreResistanceOnConnect_) {
+    restoreResistanceOnConnect_ = false;
+    if (state.canSetResistance) {
+      setResistance(savedTargetResistance_);
+    }
+  }
   return true;
 }
 
@@ -455,17 +501,37 @@ bool Ble::failConnection(const String& reason) {
   state.connected = false;
   keepStatusOnDisconnect_ = true;
   setError(reason);
-  if (client_) client_->disconnect();
+  if (client_) {
+    disconnectRequestedAtMs_ = millis();
+    if (!client_->disconnect() || !client_->isConnected()) {
+      processDisconnect(client_, activeConnectionId_);
+    }
+  }
   return false;
 }
 
 void Ble::disconnect() {
-  if (!client_) return;
-  if (!client_->disconnect()) {
-    setError("断开失败");
+  userDisconnect_ = true;
+  restoreResistanceOnConnect_ = false;
+  reconnectAttempts_ = 0;
+  if (state.reconnecting && !client_) {
+    state.reconnecting = false;
+    state.connecting = false;
+    state.status = "已断开";
+    startScan();
     return;
   }
+  state.reconnecting = false;
+  if (!client_) return;
   state.status = "已断开";
+  disconnectRequestedAtMs_ = millis();
+  if (!client_->disconnect()) {
+    if (!client_->isConnected()) {
+      processDisconnect(client_, activeConnectionId_);
+    } else {
+      setError("断开失败");
+    }
+  }
 }
 
 bool Ble::clientIsConnected() const {
@@ -480,10 +546,13 @@ void Ble::handleDisconnect(NimBLEClient* client, uint32_t connectionId) {
 
 void Ble::processDisconnect(NimBLEClient* client, uint32_t connectionId) {
   if (client != client_ || connectionId != activeConnectionId_) return;
+  const bool wasConnected = state.connected;
   client_ = nullptr;
   activeConnectionId_ = 0;
+  disconnectRequestedAtMs_ = 0;
   pendingConnectIndex_ = -1;
   ftmsData_ = nullptr;
+  ftmsBikeData_ = nullptr;
   ftmsControl_ = nullptr;
   ftmsStatus_ = nullptr;
   v2Control_ = nullptr;
@@ -498,17 +567,42 @@ void Ble::processDisconnect(NimBLEClient* client, uint32_t connectionId) {
   state.reportedResistance = -1;
   state.protocol = ProtocolKind::None;
   v1DelayedSubscribeAtMs_ = 0;
-  ftmsPendingOpcode_ = 0xFF;
   ftmsWorkoutStartMs_ = 0;
-  workoutEvent_ = 0;
+
+  NimBLEDevice::deleteClient(client);
+
+  if (userDisconnect_) {
+    userDisconnect_ = false;
+    state.reconnecting = false;
+    state.status = "已断开";
+    startScan();
+    return;
+  }
+
+  if (state.reconnecting && !wasConnected) {
+    keepStatusOnDisconnect_ = false;
+    return;
+  }
+
+  if (wasConnected && reconnectAttempts_ < kMaxReconnectAttempts) {
+    reconnectAttempts_ = 1;
+    restoreResistanceOnConnect_ = true;
+    savedTargetResistance_ = state.targetResistance;
+    state.reconnecting = true;
+    state.status = "断线重连中";
+    setError("断线重连中");
+    reconnectAtMs_ = millis() + 1500;
+    Serial.println("[BLE] link lost; reconnect attempt 1 scheduled");
+    return;
+  }
+
+  state.reconnecting = false;
+  restoreResistanceOnConnect_ = false;
   if (keepStatusOnDisconnect_) {
     keepStatusOnDisconnect_ = false;
-  } else if (state.status != "已断开") {
+  } else {
     state.status = "连接已断开";
   }
-  const bool rescan = state.status == "已断开";
-  NimBLEDevice::deleteClient(client);
-  if (rescan) startScan();
 }
 
 BLERemoteCharacteristic* Ble::characteristic(uint16_t serviceId, uint16_t id) {
@@ -534,8 +628,9 @@ bool Ble::subscribe(BLERemoteCharacteristic* characteristic) {
 
 bool Ble::write(BLERemoteCharacteristic* characteristic, const uint8_t* data, size_t length) {
   if (!characteristic) return false;
-  if (characteristic->canWrite()) return characteristic->writeValue(data, length, true);
+  // Prefer Write Without Response when offered (PROTOCOL.md §6 / GattLink.kt).
   if (characteristic->canWriteNoResponse()) return characteristic->writeValue(data, length, false);
+  if (characteristic->canWrite()) return characteristic->writeValue(data, length, true);
   return false;
 }
 
@@ -549,18 +644,26 @@ void Ble::configureStandardServices() {
 }
 
 bool Ble::configureFtms() {
-  if (characteristic(kFtmsService, ftms::kTreadmillData) && !characteristic(kFtmsService, ftms::kCrossTrainerData)) {
+  ftmsData_ = characteristic(kFtmsService, ftms::kCrossTrainerData);
+  ftmsBikeData_ = ftmsData_ ? nullptr : characteristic(kFtmsService, ftms::kIndoorBikeData);
+  if (characteristic(kFtmsService, ftms::kTreadmillData) && !ftmsData_ && !ftmsBikeData_) {
     return failConnection("跑步机已禁用控制");
   }
-  ftmsData_ = characteristic(kFtmsService, ftms::kCrossTrainerData);
+  if (!ftmsData_ && !ftmsBikeData_) {
+    return failConnection("缺少运动数据特征");
+  }
+  state.machineType = ftmsData_ ? 11 : 10;
+
   ftmsControl_ = characteristic(kFtmsService, ftms::kControlPoint);
   ftmsStatus_ = characteristic(kFtmsService, ftms::kStatus);
-  if (!ftmsData_ || !subscribe(ftmsData_)) return failConnection("数据订阅失败");
+  // Request control (0x00) first, before subscribing to data characteristics (PROTOCOL.md §5).
   if (ftmsControl_) {
-    if (ftmsControl_->canIndicate() && !ftmsControl_->subscribe(false, onNotify, true))
-      return failConnection("控制订阅失败");
+    if (ftmsControl_->canIndicate()) {
+      ftmsControl_->subscribe(false, onNotify, true);
+    }
     const uint8_t requestControl = ftms::kOpRequestControl;
-    if (!writeFtms(&requestControl, 1)) return failConnection("控制写入失败");
+    write(ftmsControl_, &requestControl, 1);
+    state.canSetResistance = true;
   }
 
   BLERemoteCharacteristic* feature = characteristic(kFtmsService, ftms::kFeature);
@@ -569,7 +672,7 @@ bool Ble::configureFtms() {
     bool supports = false;
     bool canSet = false;
     if (ftms::parseFeature(reinterpret_cast<const uint8_t*>(value.data()), value.size(), supports, canSet)) {
-      state.canSetResistance = ftmsControl_ && canSet;
+      if (ftmsControl_) state.canSetResistance = canSet || supports;
     }
   }
   BLERemoteCharacteristic* range = characteristic(kFtmsService, ftms::kResistanceRange);
@@ -578,10 +681,14 @@ bool Ble::configureFtms() {
     int minimum = 1;
     int maximum = 25;
     if (ftms::parseResistanceRange(reinterpret_cast<const uint8_t*>(value.data()), value.size(), minimum, maximum)) {
-      applyRange(minimum, maximum > 25 ? 25 : maximum);
+      applyRange(minimum, maximum);
     }
   }
+
+  BLERemoteCharacteristic* dataChar = ftmsData_ ? ftmsData_ : ftmsBikeData_;
+  if (!subscribe(dataChar)) return failConnection("数据订阅失败");
   subscribe(ftmsStatus_);
+
   state.targetResistance = constrain(state.targetResistance, state.minResistance, state.maxResistance);
   previousTargetResistance_ = state.targetResistance;
   return true;
@@ -606,6 +713,8 @@ bool Ble::configureV2() {
     if (value.size() >= 2) {
       type = static_cast<uint8_t>(value[0]);
       subType = static_cast<uint8_t>(value[1]);
+      state.machineType = type;
+      state.subType = subType;
     }
   }
   if (type == 11) {
@@ -666,6 +775,7 @@ bool Ble::configureV1() {
 }
 
 bool Ble::configureHuanTong() {
+  state.machineType = state.deviceName.startsWith("MOBI-E") ? 11 : 10;
   subscribe(characteristic(0xFFF0, 0xFFF1));
   htWrite_ = characteristic(0xFFF0, 0xFFF2);
   if (!htWrite_) return failConnection("缺少环通控制特征");
@@ -705,21 +815,13 @@ bool Ble::writeV2(const uint8_t* data, size_t length) {
 }
 
 bool Ble::writeFtms(const uint8_t* data, size_t length) {
-  if (!data || length == 0 || length > sizeof(ftmsLastCommand_)) return false;
-  if (ftmsControl_->canIndicate() && ftmsPendingOpcode_ != 0xFF) {
-    setError("等待机器回执");
-    return false;
-  }
+  if (!ftmsControl_ || !data || length == 0 || length > sizeof(ftmsLastCommand_)) return false;
   memcpy(ftmsLastCommand_, data, length);
   ftmsLastCommandLength_ = length;
   ftmsRetriedAfterDenied_ = false;
   if (!write(ftmsControl_, data, length)) {
     setError("控制写入失败");
     return false;
-  }
-  if (ftmsControl_->canIndicate()) {
-    ftmsPendingOpcode_ = data[0];
-    ftmsPendingSinceMs_ = millis();
   }
   return true;
 }
@@ -736,14 +838,11 @@ bool Ble::setResistance(int level) {
     setError("机器不可远程调档");
     return false;
   }
-  if (state.protocol == ProtocolKind::Ftms && ftmsPendingOpcode_ != 0xFF) {
-    setError("等待机器回执");
-    return false;
-  }
 
   const int clamped = constrain(level, state.minResistance, state.maxResistance);
-  previousTargetResistance_ = state.targetResistance;
+  previousTargetResistance_ = state.reportedResistance >= 0 ? state.reportedResistance : state.targetResistance;
   state.targetResistance = clamped;
+  state.resistanceCommandAtMs = millis();
   bool sent = false;
   switch (state.protocol) {
     case ProtocolKind::Ftms: {
@@ -777,6 +876,7 @@ bool Ble::setResistance(int level) {
   }
   if (!sent) {
     state.targetResistance = previousTargetResistance_;
+    state.resistanceCommandAtMs = 0;
     setError("调档写入失败");
   } else {
     state.lastError = "";
@@ -789,7 +889,7 @@ bool Ble::startWorkout() {
   if (state.protocol == ProtocolKind::Ftms && ftmsControl_) {
     const uint8_t command = ftms::kOpStartOrResume;
     if (!writeFtms(&command, 1)) return false;
-    if (!workoutCommandPending()) ftmsWorkoutStartMs_ = millis();
+    ftmsWorkoutStartMs_ = millis();
   } else if (state.protocol == ProtocolKind::V2 && (v2UploadMode_ & 0x02)) {
     const uint8_t command = 0x04;
     if (!writeV2(&command, 1)) return false;
@@ -802,7 +902,7 @@ bool Ble::pauseWorkout() {
   if (state.protocol == ProtocolKind::Ftms && ftmsControl_) {
     const uint8_t command[] = {ftms::kOpStopOrPause, ftms::kStopParamPause};
     if (!writeFtms(command, sizeof(command))) return false;
-    if (!workoutCommandPending()) ftmsWorkoutStartMs_ = 0;
+    ftmsWorkoutStartMs_ = 0;
   } else if (state.protocol == ProtocolKind::V2 && (v2UploadMode_ & 0x02)) {
     const uint8_t command = 0x05;
     if (!writeV2(&command, 1)) return false;
@@ -815,7 +915,7 @@ bool Ble::stopWorkout() {
   if (state.protocol == ProtocolKind::Ftms && ftmsControl_) {
     const uint8_t command[] = {ftms::kOpStopOrPause, ftms::kStopParamStop};
     if (!writeFtms(command, sizeof(command))) return false;
-    if (!workoutCommandPending()) ftmsWorkoutStartMs_ = 0;
+    ftmsWorkoutStartMs_ = 0;
   } else if (state.protocol == ProtocolKind::V2 && (v2UploadMode_ & 0x02)) {
     const uint8_t command = 0x03;
     if (!writeV2(&command, 1)) return false;
@@ -823,14 +923,8 @@ bool Ble::stopWorkout() {
   return true;
 }
 
-bool Ble::workoutCommandPending() const {
-  return state.protocol == ProtocolKind::Ftms && ftmsPendingOpcode_ != 0xFF;
-}
-
-int Ble::consumeWorkoutEvent() {
-  const int event = workoutEvent_;
-  workoutEvent_ = 0;
-  return event;
+void Ble::showError(const String& error) {
+  setError(error);
 }
 
 void Ble::setError(const String& error) {
@@ -840,8 +934,12 @@ void Ble::setError(const String& error) {
 }
 
 void Ble::mergeSample(const ftms::Sample& sample) {
+  const uint32_t now = millis();
   if (sample.speedKmh >= 0) state.latest.speedKmh = sample.speedKmh;
-  if (sample.rpm >= 0) state.latest.rpm = sample.rpm;
+  if (sample.rpm >= 0) {
+    state.latest.rpm = sample.rpm;
+    if (sample.rpm > 0) state.rpmUpdatedAtMs = now;
+  }
   if (sample.distanceKm >= 0) state.latest.distanceKm = sample.distanceKm;
   if (sample.caloriesKcal >= 0) state.latest.caloriesKcal = sample.caloriesKcal;
   if (sample.powerWatt >= 0) state.latest.powerWatt = sample.powerWatt;
@@ -852,89 +950,85 @@ void Ble::mergeSample(const ftms::Sample& sample) {
   state.latest.machineElapsedSec = sample.machineElapsedSec;
   state.latest.layoutFlagBytes = sample.layoutFlagBytes;
   state.latest.layoutResistanceBytes = sample.layoutResistanceBytes;
-  state.lastDataMs = millis();
+  state.lastDataMs = now;
 }
 
 void Ble::handleFtmsControl(const uint8_t* data, size_t length) {
   if (length < 3 || data[0] != ftms::kOpResponseCode) return;
-  uint8_t operation = data[1];
-  uint8_t result = data[2];
-  if (ftmsPendingOpcode_ == 0xFF || operation != ftmsPendingOpcode_) return;
+  const uint8_t operation = data[1];
+  const uint8_t result = data[2];
+  if (operation == ftms::kOpRequestControl) return;
 
-  if (operation == ftms::kOpRequestControl && ftmsRetriedAfterDenied_) {
-    operation = ftmsLastCommand_[0];
-    if (result == 1 && write(ftmsControl_, ftmsLastCommand_, ftmsLastCommandLength_)) {
-      ftmsPendingOpcode_ = operation;
-      ftmsPendingSinceMs_ = millis();
-      return;
-    }
-    result = 0x04;
-  } else if (operation != ftms::kOpRequestControl && result == 0x05 && !ftmsRetriedAfterDenied_) {
+  if (result == 0x05 && !ftmsRetriedAfterDenied_ && ftmsLastCommandLength_ > 0) {
     ftmsRetriedAfterDenied_ = true;
     const uint8_t requestControl = ftms::kOpRequestControl;
     if (write(ftmsControl_, &requestControl, 1)) {
-      ftmsPendingOpcode_ = requestControl;
-      ftmsPendingSinceMs_ = millis();
+      write(ftmsControl_, ftmsLastCommand_, ftmsLastCommandLength_);
       return;
     }
   }
 
-  ftmsPendingOpcode_ = 0xFF;
   if (result == 0x01) {
     if (operation == ftms::kOpSetResistance) {
       state.lastError = "";
-    } else if (operation == ftms::kOpStartOrResume) {
-      ftmsWorkoutStartMs_ = millis();
-      workoutEvent_ = 1;
-    } else if (operation == ftms::kOpStopOrPause) {
-      ftmsWorkoutStartMs_ = 0;
-      workoutEvent_ = ftmsLastCommandLength_ >= 2 && ftmsLastCommand_[1] == ftms::kStopParamPause ? 2 : 3;
     }
     return;
   }
 
   if (operation == ftms::kOpSetResistance) {
     state.targetResistance = previousTargetResistance_;
+    state.resistanceCommandAtMs = 0;
     setError("调档被拒绝");
   } else {
-    workoutEvent_ = -1;
     setError("控制指令被拒绝");
   }
 }
 
 void Ble::handleV2Notification(uint16_t id, const uint8_t* data, size_t length) {
   if (length == 0) return;
+  const uint32_t now = millis();
   if (id == 0x8812) {
     state.reportedResistance = data[0];
     return;
   }
   if (id == 0x8811 && (v2UploadMode_ == 1 || v2UploadMode_ == 3) && length >= 2) {
     const uint16_t interval = u16be(data);
-    state.latest.rpm = interval == 0 ? 0 : static_cast<int>(60000.0f / interval / v2Magnets_ + 0.5f);
-    state.lastDataMs = millis();
+    const int rpm = interval == 0 ? 0 : static_cast<int>(60000.0f / interval / v2Magnets_ + 0.5f);
+    if (rpm <= ftms::kMaxRpm) {
+      state.latest.rpm = rpm;
+      if (rpm > 0) state.rpmUpdatedAtMs = now;
+      state.lastDataMs = now;
+    }
     return;
   }
   if (id == 0x8813 && (v2UploadMode_ == 2 || v2UploadMode_ == 3) &&
       (length == 9 || length == 11 || length == 13)) {
     state.latest.speedKmh = data[0] / 10.0f;
-    state.latest.rpm = data[2];
+    const int rpm = data[2];
+    if (rpm <= ftms::kMaxRpm) {
+      state.latest.rpm = rpm;
+      if (rpm > 0) state.rpmUpdatedAtMs = now;
+    }
     state.latest.distanceKm = u16be(data + 5) / 1000.0f;
     state.latest.caloriesKcal = static_cast<int>(u16be(data + 7) / 10.0f + 0.5f);
-    state.lastDataMs = millis();
+    state.lastDataMs = now;
   }
 }
 
 void Ble::handleV1Notification(const uint8_t* data, size_t length) {
-  if (length < 11 || data[0] != 0xAB) return;
+  if (length < 7 || data[0] != 0xAB) return;
   if (data[1] == 0x04 || !v1HasFrame_) {
     memcpy(v1Frame_, data, min(sizeof(v1Frame_), length));
     v1HasFrame_ = true;
   }
+  if (length < 11) return;
   if (data[2] <= 3) state.machineBattery = data[5];
 
   if (data[1] == 0x04) {
     v1Type_ = data[3];
     v1SubType_ = data[4];
+    state.machineType = v1Type_;
+    state.subType = v1SubType_;
     if (v1Type_ == 11) {
       state.maxResistance = v1SubType_ == 18 ? 8 : 24;
       state.canSetResistance = v1Write_ && (v1SubType_ == 17 || v1SubType_ == 19);
@@ -952,11 +1046,16 @@ void Ble::handleV1Notification(const uint8_t* data, size_t length) {
     const uint32_t interval = u32be(data + 7);
     float rpm = interval ? 60000.0f / interval : 0;
     if (v1Type_ == 11 && v1SubType_ == 17) rpm /= 2;
-    state.latest.rpm = static_cast<int>(rpm + 0.5f);
-    state.lastDataMs = millis();
+    const int rounded = static_cast<int>(rpm + 0.5f);
+    if (rounded <= ftms::kMaxRpm) {
+      const uint32_t now = millis();
+      state.latest.rpm = rounded;
+      if (rounded > 0) state.rpmUpdatedAtMs = now;
+      state.lastDataMs = now;
+    }
   }
 
-  if (v1PendingLevel_ >= 0) {
+  if (v1PendingLevel_ >= 0 && v1HasFrame_) {
     const int pending = v1PendingLevel_;
     v1PendingLevel_ = -1;
     setResistance(pending);
@@ -980,22 +1079,29 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
 
   switch (state.protocol) {
     case ProtocolKind::Ftms:
-      if (uuid == ftms::kCrossTrainerData) {
+      if (uuid == ftms::kCrossTrainerData || uuid == ftms::kIndoorBikeData) {
         const uint32_t elapsed = ftmsWorkoutStartMs_ ? (millis() - ftmsWorkoutStartMs_) / 1000 : 0;
         ftms::Sample sample;
-        if (ftms::parseCrossTrainerData(data, length, elapsed, sample)) {
+        const bool ok = uuid == ftms::kCrossTrainerData
+                            ? ftms::parseCrossTrainerData(data, length, elapsed, sample)
+                            : ftms::parseIndoorBikeData(data, length, elapsed, sample);
+        if (ok) {
           mergeSample(sample);
           if (sample.resistanceLevel >= 0) state.reportedResistance = sample.resistanceLevel;
         } else {
-          Serial.println("[FTMS] unrecognized Cross Trainer packet");
+          Serial.println("[FTMS] unrecognized data packet");
         }
       } else if (uuid == ftms::kControlPoint) {
         handleFtmsControl(data, length);
       } else if (uuid == ftms::kStatus) {
-        if (data[0] == 0x07 && length >= 2) state.reportedResistance = data[1] / 10;
-        if (data[0] == 0xFF && ftmsControl_ && ftmsPendingOpcode_ == 0xFF) {
+        uint8_t op = 0;
+        int level = -1;
+        if (ftms::statusOpcode(data, length, op, level) && op == 0x07 && level >= 0) {
+          state.reportedResistance = level;
+        }
+        if (data[0] == 0xFF && ftmsControl_) {
           const uint8_t requestControl = ftms::kOpRequestControl;
-          writeFtms(&requestControl, 1);
+          write(ftmsControl_, &requestControl, 1);
         }
       }
       break;
@@ -1006,14 +1112,21 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
       handleV1Notification(data, length);
       break;
     case ProtocolKind::HuanTong:
-      if (uuid == 0xFFF1 && length == 12 && data[1] != 0) {
+      if (uuid == 0xFFF1 && length == 12) {
+        const uint32_t now = millis();
+        if (data[1] == 0) {
+          state.latest.rpm = 0;
+          state.lastDataMs = now;
+          return;
+        }
         char text[8];
         snprintf(text, sizeof(text), "%X%02X", data[2], data[3]);
         char* end;
         const long rpm = strtol(text, &end, 10);
-        if (*end || rpm > ftms::kMaxRpm) return;
-        state.latest.rpm = rpm;
-        state.lastDataMs = millis();
+        if (*end || rpm < 0 || rpm > ftms::kMaxRpm) return;
+        state.latest.rpm = static_cast<int>(rpm);
+        if (rpm > 0) state.rpmUpdatedAtMs = now;
+        state.lastDataMs = now;
       }
       break;
     default:

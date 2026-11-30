@@ -7,6 +7,8 @@
 struct WorkoutView {
   bool active = false;
   bool paused = false;
+  bool autoPaused = false;
+  bool reconnecting = false;
   int batteryPercent = -1;
   long elapsedSeconds = 0;
   int resistance = 8;

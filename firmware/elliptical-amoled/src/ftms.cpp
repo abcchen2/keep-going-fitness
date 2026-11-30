@@ -57,7 +57,7 @@ struct Reader {
 };
 
 // 把阻力字段按 resSize 解成“级”（double）：1 字节是 u8/10，2 字节是 s16/10。
-// 0xFF（1 字节）/ 0x7FFF（2 字节）是“无数据”，返回 false 表示缺失。
+// 0xFF（1 字节）/ 0x00FF / 0x7FFF（2 字节）是“无数据”，返回 false 表示缺失。
 bool decodeResistance(Reader& r, int resSize, double& level) {
   if (resSize == 1) {
     uint8_t raw;
@@ -68,7 +68,7 @@ bool decodeResistance(Reader& r, int resSize, double& level) {
   }
   int16_t raw;
   if (!r.s16(raw)) return false;
-  if (raw == 0x7FFF) return false;
+  if (raw == 0x7FFF || raw == 0x00FF) return false;
   level = raw / 10.0;
   return true;
 }
@@ -168,13 +168,10 @@ bool parseCrossTrainerData(const uint8_t* data, size_t len, long localElapsedSec
   }
   if (flags & 0x000080) {
     double level = -1;
-    // 布局已验证过长度，字节一定够；decodeResistance 返回 false 只能是
-    // 0xFF / 0x7FFF“无数据”，这时阻力缺失、继续解析后面的字段，不丢包。
+    // 布局已验证过长度，字节一定够；decodeResistance 返回 false 表示无数据，继续解析后续字段。
     bool hasLevel = decodeResistance(r, resSize, level);
-    if (hasLevel && level >= 0) {
-      // 25.5 级不可能是真阻力（0xFF 解出来就是 25.5，但那已经按缺失处理了；
-      // 这里再拦一次，防止 2 字节路径漏网）。
-      if (level < 25.5) out.resistanceLevel = (int)(level + 0.5);
+    if (hasLevel && level >= 0 && level < 100.0) {
+      out.resistanceLevel = (int)(level + 0.5);
     }
   }
   if (flags & 0x000100) {
@@ -210,6 +207,77 @@ bool parseCrossTrainerData(const uint8_t* data, size_t len, long localElapsedSec
   }
   if (flags & 0x004000) {
     if (!r.u16(u16v)) return false;  // 剩余时间，跳过
+  }
+  return true;
+}
+
+bool parseIndoorBikeData(const uint8_t* data, size_t len, long localElapsedSec, Sample& out) {
+  if (data == nullptr || len < 2) return false;
+  const uint16_t flags = (uint16_t)(data[0] | (data[1] << 8));
+  Reader r{data, len, 2};
+  out = Sample{};
+  out.elapsedSec = localElapsedSec;
+  out.layoutFlagBytes = 2;
+  out.layoutResistanceBytes = 2;
+
+  uint16_t u16v;
+  int16_t s16v;
+  uint32_t u24v;
+  uint8_t u8v;
+
+  if ((flags & 0x0001) == 0) {
+    if (!r.u16(u16v)) return false;
+    if (u16v != 0xFFFF) {
+      float kmh = u16v / 100.0f;
+      if (kmh >= 0 && kmh <= kMaxSpeedKmh) out.speedKmh = kmh;
+    }
+  }
+  if (flags & 0x0002) {
+    if (!r.u16(u16v)) return false;
+  }
+  if (flags & 0x0004) {
+    if (!r.u16(u16v)) return false;
+    if (u16v != 0xFFFF) {
+      int rpm = (int)((u16v + 1) / 2);
+      if (rpm <= kMaxRpm) out.rpm = rpm;
+    }
+  }
+  if (flags & 0x0008) {
+    if (!r.u16(u16v)) return false;
+  }
+  if (flags & 0x0010) {
+    if (!r.u24(u24v)) return false;
+    if (u24v != 0xFFFFFF) out.distanceKm = u24v / 1000.0f;
+  }
+  if (flags & 0x0020) {
+    if (!r.s16(s16v)) return false;
+    if (s16v != 0x7FFF && s16v >= 0 && s16v < 100) out.resistanceLevel = s16v;
+  }
+  if (flags & 0x0040) {
+    if (!r.s16(s16v)) return false;
+    if (s16v != 0x7FFF && s16v >= 0 && s16v <= kMaxPowerWatt) out.powerWatt = s16v;
+  }
+  if (flags & 0x0080) {
+    if (!r.s16(s16v)) return false;
+  }
+  if (flags & 0x0100) {
+    if (!r.u16(u16v)) return false;
+    if (u16v != 0xFFFF) out.caloriesKcal = u16v;
+    if (!r.u16(u16v) || !r.u8(u8v)) return false;
+  }
+  if (flags & 0x0200) {
+    if (!r.u8(u8v)) return false;
+    if (u8v != 0xFF && u8v >= 30 && u8v <= 250) out.heartRateBpm = u8v;
+  }
+  if (flags & 0x0400) {
+    if (!r.u8(u8v)) return false;
+  }
+  if (flags & 0x0800) {
+    if (!r.u16(u16v)) return false;
+    out.machineElapsedSec = u16v;
+  }
+  if (flags & 0x1000) {
+    if (!r.u16(u16v)) return false;
   }
   return true;
 }
@@ -273,7 +341,9 @@ bool statusOpcode(const uint8_t* data, size_t len, uint8_t& op, int& resistanceL
   resistanceLevel = -1;
   if (op == 0x07 && len >= 3) {
     int16_t raw = (int16_t)(data[1] | (data[2] << 8));
-    resistanceLevel = raw / 10;
+    resistanceLevel = raw >= 0 ? (raw + 5) / 10 : -1;
+  } else if (op == 0x07 && len == 2) {
+    resistanceLevel = (data[1] + 5) / 10;
   }
   // 只提示有意义的状态：重置/停止/开始/阻力改变/控制权收回
   return op == 0x01 || op == 0x02 || op == 0x03 || op == 0x04 || op == 0x07 || op == 0xFF;

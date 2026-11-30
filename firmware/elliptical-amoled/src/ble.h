@@ -35,10 +35,13 @@ struct BleState {
   bool scanFinished = false;
   bool connecting = false;
   bool connected = false;
+  bool reconnecting = false;
   String status = "未连接";
   String lastError;
   String deviceName;
   ProtocolKind protocol = ProtocolKind::None;
+  int machineType = 11;
+  int subType = -1;
   int minResistance = 1;
   int maxResistance = 25;
   int targetResistance = 8;
@@ -47,6 +50,8 @@ struct BleState {
   ftms::Sample latest;
   int machineBattery = -1;
   uint32_t lastDataMs = 0;
+  uint32_t rpmUpdatedAtMs = 0;
+  uint32_t resistanceCommandAtMs = 0;
   static constexpr int kMaxDevices = 16;
   ScannedDevice devices[kMaxDevices];
   int deviceCount = 0;
@@ -66,8 +71,7 @@ class Ble {
   bool startWorkout();
   bool pauseWorkout();
   bool stopWorkout();
-  bool workoutCommandPending() const;
-  int consumeWorkoutEvent();
+  void showError(const String& error);
 
   void addOrUpdateDevice(const NimBLEAdvertisedDevice* device);
   void enqueueNotify(const NimBLEUUID& uuid, const uint8_t* data, size_t length);
@@ -108,6 +112,7 @@ class Ble {
   uint32_t nextConnectionId_ = 0;
   volatile uint32_t activeConnectionId_ = 0;
   BLERemoteCharacteristic* ftmsData_ = nullptr;
+  BLERemoteCharacteristic* ftmsBikeData_ = nullptr;
   BLERemoteCharacteristic* ftmsControl_ = nullptr;
   BLERemoteCharacteristic* ftmsStatus_ = nullptr;
   BLERemoteCharacteristic* v2Control_ = nullptr;
@@ -120,7 +125,14 @@ class Ble {
   uint32_t v1DelayedSubscribeAtMs_ = 0;
   uint32_t htLastHeartbeatMs_ = 0;
   uint32_t ftmsWorkoutStartMs_ = 0;
-  uint32_t ftmsPendingSinceMs_ = 0;
+  uint32_t disconnectRequestedAtMs_ = 0;
+  uint32_t reconnectAtMs_ = 0;
+  int reconnectAttempts_ = 0;
+  bool userDisconnect_ = false;
+  bool restoreResistanceOnConnect_ = false;
+  int savedTargetResistance_ = 8;
+  NimBLEAddress lastConnectedAddress_;
+  String lastConnectedName_;
   bool keepStatusOnDisconnect_ = false;
   bool v2Unlocked_ = false;
   uint8_t v2UploadMode_ = 0;
@@ -132,13 +144,11 @@ class Ble {
   int v1PendingLevel_ = -1;
   uint8_t ftmsLastCommand_[3] = {};
   size_t ftmsLastCommandLength_ = 0;
-  uint8_t ftmsPendingOpcode_ = 0xFF;
   bool ftmsRetriedAfterDenied_ = false;
   int previousTargetResistance_ = 8;
   int pendingConnectIndex_ = -1;
   NimBLEAddress pendingAddress_;
   String pendingName_;
-  int workoutEvent_ = 0;
   volatile bool scanIncomplete_ = false;
   volatile bool scanEnded_ = false;
   volatile uint32_t scanGeneration_ = 0;

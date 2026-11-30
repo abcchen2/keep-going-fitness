@@ -3,15 +3,21 @@
 
 #include "ble.h"
 #include "board.h"
+#include "calorie_model.h"
 #include "display.h"
-#include "power.h"
 #include "history.h"
-#include "text.h"
+#include "power.h"
 #include "session_counter.h"
+#include "text.h"
 #include "touch.h"
 #include "ui.h"
 
 namespace {
+constexpr uint32_t kStaleDataMs = 5000;
+constexpr uint32_t kAutoPauseIdleMs = 60000;
+constexpr uint32_t kTickIntervalMs = 1000;
+constexpr uint32_t kMaxTickDeltaMs = 2000;
+
 Display display;
 Touch touch;
 Power power;
@@ -20,15 +26,20 @@ bool otherPage = false;
 int otherPageIndex = 0;
 String drawnAddresses[2];
 bool otherDevicesShown = false;
-bool stopRequested = false;
-bool saveFailed = false;
 
-SessionCounter distance, calories;
-bool wasConnected = false;
+SessionCounter machineDistance, machineCalories;
+float formulaDistanceKm = 0.0f;
+float formulaCaloriesKcal = 0.0f;
+bool wasInSession = false;
 bool workoutActive = false;
 bool workoutPaused = false;
+bool workoutAutoPaused = false;
+bool autoStartSuppressed = false;
 uint32_t workoutStartedMs = 0;
 uint32_t workoutElapsedBaseMs = 0;
+uint32_t idleMs = 0;
+uint32_t lastTickMs = 0;
+
 int batteryPercent = -1;
 uint32_t lastBatteryMs = 0;
 uint32_t lastDrawMs = 0;
@@ -36,28 +47,102 @@ uint32_t lastDataLogMs = 0;
 bool bootPressed = false;
 uint32_t bootPressedAt = 0;
 
+bool inWorkoutSession() {
+  return ble.state.connected || ble.state.reconnecting;
+}
+
 long elapsedSeconds() {
   const uint32_t elapsedMs = workoutElapsedBaseMs + (workoutActive ? millis() - workoutStartedMs : 0);
   return static_cast<long>(elapsedMs / 1000);
 }
 
-void updateCounters() {
-  distance.observe(ble.state.latest.distanceKm, workoutActive, 0.015f, millis());
-  calories.observe(ble.state.latest.caloriesKcal, workoutActive, 0.5f, millis());
+int activeResistance() {
+  const uint32_t now = millis();
+  if (ble.state.resistanceCommandAtMs && now - ble.state.resistanceCommandAtMs < 1800) {
+    return ble.state.targetResistance;
+  }
+  return ble.state.reportedResistance >= 0 ? ble.state.reportedResistance : ble.state.targetResistance;
+}
+
+bool isRpmFresh(uint32_t now) {
+  return ble.state.connected && ble.state.latest.rpm > 0 && ble.state.rpmUpdatedAtMs != 0 &&
+         (now - ble.state.rpmUpdatedAtMs <= kStaleDataMs);
+}
+
+float currentDistanceKm() {
+  if (machineDistance.moved) return machineDistance.total;
+  if (workoutActive || workoutPaused || workoutAutoPaused || formulaDistanceKm > 0.0f) {
+    return formulaDistanceKm;
+  }
+  return -1.0f;
+}
+
+int currentCaloriesKcal() {
+  if (machineCalories.moved) return static_cast<int>(machineCalories.total + 0.5f);
+  if (workoutActive || workoutPaused || workoutAutoPaused || formulaCaloriesKcal > 0.0f) {
+    return static_cast<int>(formulaCaloriesKcal + 0.5f);
+  }
+  return -1;
+}
+
+void observeMachineCounters(uint32_t now) {
+  const bool counting = workoutActive && ble.state.connected;
+  machineDistance.observe(ble.state.latest.distanceKm, counting, 0.015f, now);
+  machineCalories.observe(ble.state.latest.caloriesKcal, counting, 0.5f, now);
+}
+
+void commitStartOrResume() {
+  const uint32_t now = millis();
+  observeMachineCounters(now);
+  if (!workoutActive) {
+    workoutStartedMs = now;
+  }
+  idleMs = 0;
+  workoutActive = true;
+  workoutPaused = false;
+  workoutAutoPaused = false;
+  Serial.println("[WORKOUT] start/resume");
+}
+
+void commitPause(bool automatic) {
+  if (workoutActive) {
+    workoutElapsedBaseMs += millis() - workoutStartedMs;
+    workoutActive = false;
+  }
+  if (automatic) {
+    workoutAutoPaused = true;
+    workoutPaused = false;
+    Serial.println("[WORKOUT] auto-pause");
+  } else {
+    workoutPaused = true;
+    workoutAutoPaused = false;
+    Serial.println("[WORKOUT] pause");
+  }
+}
+
+void resetWorkoutData() {
+  workoutActive = false;
+  workoutPaused = false;
+  workoutAutoPaused = false;
+  workoutElapsedBaseMs = 0;
+  idleMs = 0;
+  formulaDistanceKm = 0.0f;
+  formulaCaloriesKcal = 0.0f;
+  machineDistance = {};
+  machineCalories = {};
 }
 
 void finishWorkout() {
   const long seconds = elapsedSeconds();
-  if ((workoutActive || workoutPaused) && seconds >= 30) {
-    saveFailed = !saveWorkout({static_cast<uint32_t>(seconds), distance.total,
-                               static_cast<int32_t>(calories.total)});
-    Serial.println(saveFailed ? "[HISTORY] save failed" : "[HISTORY] saved (send H to list)");
+  if ((workoutActive || workoutPaused || workoutAutoPaused) && seconds >= 30) {
+    const float savedDist = max(0.0f, currentDistanceKm());
+    const int32_t savedCal = max(0, currentCaloriesKcal());
+    const bool ok = saveWorkout({static_cast<uint32_t>(seconds), savedDist, savedCal});
+    if (!ok) ble.showError("记录保存失败");
+    Serial.println(ok ? "[HISTORY] saved (send H to list)" : "[HISTORY] save failed");
   }
-  workoutActive = false;
-  workoutPaused = false;
-  workoutElapsedBaseMs = 0;
-  distance = {};
-  calories = {};
+  autoStartSuppressed = true;
+  resetWorkoutData();
 }
 
 void leaveWorkout() {
@@ -65,23 +150,100 @@ void leaveWorkout() {
   ble.disconnect();
 }
 
+void tickWorkout() {
+  const uint32_t now = millis();
+  if (!lastTickMs) {
+    lastTickMs = now;
+    return;
+  }
+  if (now - lastTickMs < kTickIntervalMs) return;
+  const uint32_t dt = min(now - lastTickMs, kMaxTickDeltaMs);
+  lastTickMs = now;
+
+  if (!inWorkoutSession()) return;
+
+  observeMachineCounters(now);
+  const bool rpmFresh = isRpmFresh(now);
+  const int rpm = rpmFresh ? ble.state.latest.rpm : 0;
+
+  if (ble.state.reconnecting && workoutActive) {
+    commitPause(true);
+    return;
+  }
+
+  if (!workoutActive && !workoutPaused && !workoutAutoPaused) {
+    if (!rpmFresh) {
+      autoStartSuppressed = false;
+    } else if (!autoStartSuppressed && ble.state.connected) {
+      ble.startWorkout();
+      commitStartOrResume();
+    }
+    return;
+  }
+
+  if (workoutAutoPaused) {
+    if (rpmFresh && ble.state.connected) {
+      ble.startWorkout();
+      commitStartOrResume();
+    }
+    return;
+  }
+
+  if (workoutActive && ble.state.connected) {
+    const float sec = dt / 1000.0f;
+    const int resistance = activeResistance();
+    formulaDistanceKm += calorie_model::speedKmh(static_cast<float>(rpm), ble.state.machineType) / 3600.0f * sec;
+    formulaCaloriesKcal += calorie_model::kcalPerSecond(static_cast<float>(rpm), resistance,
+                                                        ble.state.maxResistance) * sec;
+    idleMs = rpmFresh ? 0 : (idleMs + dt);
+    if (idleMs >= kAutoPauseIdleMs) {
+      ble.pauseWorkout();
+      commitPause(true);
+    }
+  }
+}
+
 void draw() {
   if (!displayReady) return;
-  if (ble.state.connected) {
+  const uint32_t now = millis();
+  if (inWorkoutSession()) {
+    const bool rpmFresh = isRpmFresh(now);
+    const int liveRpm = rpmFresh ? ble.state.latest.rpm : 0;
+    const bool hasAnySessionData = workoutActive || workoutPaused || workoutAutoPaused || ble.state.lastDataMs != 0;
+
     WorkoutView view;
     view.active = workoutActive;
     view.paused = workoutPaused;
+    view.autoPaused = workoutAutoPaused;
+    view.reconnecting = ble.state.reconnecting;
     view.batteryPercent = batteryPercent;
     view.elapsedSeconds = elapsedSeconds();
-    view.resistance = ble.state.reportedResistance >= 0 ? ble.state.reportedResistance : ble.state.targetResistance;
+    view.resistance = activeResistance();
     view.minResistance = ble.state.minResistance;
     view.maxResistance = ble.state.maxResistance;
     view.canSetResistance = ble.state.canSetResistance;
     view.error = ble.state.lastError;
     view.sample = ble.state.latest;
-    view.sample.distanceKm = distance.total;
-    view.sample.caloriesKcal = static_cast<int>(calories.total);
     view.sample.elapsedSec = view.elapsedSeconds;
+    view.sample.rpm = hasAnySessionData ? liveRpm : -1;
+    if (workoutActive || rpmFresh) {
+      view.sample.speedKmh = (rpmFresh && ble.state.latest.speedKmh >= 0.0f)
+                                 ? ble.state.latest.speedKmh
+                                 : calorie_model::speedKmh(static_cast<float>(liveRpm), ble.state.machineType);
+    } else {
+      view.sample.speedKmh = hasAnySessionData ? 0.0f : -1.0f;
+    }
+    view.sample.distanceKm = currentDistanceKm();
+    view.sample.caloriesKcal = currentCaloriesKcal();
+    if (rpmFresh && ble.state.latest.powerWatt >= 0) {
+      view.sample.powerWatt = ble.state.latest.powerWatt;
+    } else if (rpmFresh) {
+      view.sample.powerWatt = calorie_model::estimatePowerWatt(
+          static_cast<float>(liveRpm), view.resistance, ble.state.maxResistance,
+          ble.state.machineType, ble.state.subType);
+    } else {
+      view.sample.powerWatt = hasAnySessionData ? 0 : -1;
+    }
     uiDrawWorkout(display.canvas(), view);
   } else {
     otherPageIndex = constrain(otherPageIndex, 0, uiOtherPageCount(ble.state) - 1);
@@ -92,71 +254,37 @@ void draw() {
     otherDevicesShown = uiDeviceIndexAt(ble.state, true, 0, 0) >= 0;
     uiDrawScan(display.canvas(), ble.state, otherPage, otherPageIndex);
   }
-  if (saveFailed) {
-    drawTextCentered(display.canvas(), 233, 85, "记录保存失败", kFont21, RGB565_WHITE);
-  }
   display.flush();
-}
-
-void commitStartOrResume() {
-  updateCounters();
-  workoutStartedMs = millis();
-  workoutActive = true;
-  workoutPaused = false;
-  Serial.println("[WORKOUT] start");
-}
-
-void commitPause() {
-  workoutElapsedBaseMs += millis() - workoutStartedMs;
-  workoutActive = false;
-  workoutPaused = true;
-  Serial.println("[WORKOUT] pause");
-}
-
-void startOrResumeWorkout() {
-  if (!ble.startWorkout() || ble.workoutCommandPending()) return;
-  commitStartOrResume();
 }
 
 void toggleWorkout() {
   if (!ble.state.connected) {
-    ble.startScan();
+    if (!ble.state.reconnecting) ble.startScan();
     return;
   }
-  if (workoutActive) {
-    if (!ble.pauseWorkout() || ble.workoutCommandPending()) return;
-    commitPause();
+  if (workoutActive || workoutAutoPaused) {
+    if (!ble.pauseWorkout()) return;
+    commitPause(false);
   } else {
-    startOrResumeWorkout();
-  }
-}
-
-void processWorkoutEvent() {
-  const int event = ble.consumeWorkoutEvent();
-  if (event == 1) {
+    if (!ble.startWorkout()) return;
     commitStartOrResume();
-  } else if (event == 2) {
-    commitPause();
-  } else if (event == 3) {
-    leaveWorkout();
   }
-  if (event != 0) stopRequested = false;
 }
 
 void handleTouch(UiAction action) {
-  if (stopRequested) return;
-  if (ble.state.connected) {
+  if (inWorkoutSession()) {
+    if (ble.state.reconnecting) return;
     switch (action) {
       case UiAction::StartPause:
         toggleWorkout();
         break;
       case UiAction::Decrease: {
-        const int base = ble.state.reportedResistance >= 0 ? ble.state.reportedResistance : ble.state.targetResistance;
+        const int base = activeResistance();
         if (base > ble.state.minResistance) ble.setResistance(base - 1);
         break;
       }
       case UiAction::Increase: {
-        const int base = ble.state.reportedResistance >= 0 ? ble.state.reportedResistance : ble.state.targetResistance;
+        const int base = activeResistance();
         if (base < ble.state.maxResistance) ble.setResistance(base + 1);
         break;
       }
@@ -192,9 +320,11 @@ void handleTouch(UiAction action) {
       otherPage = !otherPage;
       otherPageIndex = 0;
       break;
-    case UiAction::NextPage:
-      if (otherPageIndex + 1 < uiOtherPageCount(ble.state)) ++otherPageIndex;
+    case UiAction::NextPage: {
+      const int pages = uiOtherPageCount(ble.state);
+      if (pages > 1) otherPageIndex = (otherPageIndex + 1) % pages;
       break;
+    }
     default:
       break;
   }
@@ -212,13 +342,9 @@ void handleBootButton() {
   const uint32_t held = millis() - bootPressedAt;
   bootPressed = false;
   if (held >= 2000) {
-    if (ble.state.connected) {
-      if (!ble.stopWorkout()) return;
-      if (ble.workoutCommandPending()) {
-        stopRequested = true;
-      } else {
-        leaveWorkout();
-      }
+    if (inWorkoutSession()) {
+      if (ble.state.connected) ble.stopWorkout();
+      leaveWorkout();
     } else {
       ble.startScan();
     }
@@ -229,15 +355,27 @@ void handleBootButton() {
 
 void logWorkoutData() {
   const uint32_t now = millis();
-  if (!workoutActive || !ble.state.lastDataMs || now - ble.state.lastDataMs > 5000 || now - lastDataLogMs < 1000) return;
+  if (!workoutActive || !ble.state.lastDataMs || now - ble.state.lastDataMs > kStaleDataMs ||
+      now - lastDataLogMs < 1000) {
+    return;
+  }
   lastDataLogMs = now;
-  const ftms::Sample& sample = ble.state.latest;
+  const bool rpmFresh = isRpmFresh(now);
+  const int liveRpm = rpmFresh ? ble.state.latest.rpm : 0;
+  const float speed = (rpmFresh && ble.state.latest.speedKmh >= 0.0f)
+                          ? ble.state.latest.speedKmh
+                          : calorie_model::speedKmh(static_cast<float>(liveRpm), ble.state.machineType);
+  const int res = activeResistance();
+  const int powerW = (rpmFresh && ble.state.latest.powerWatt >= 0)
+                         ? ble.state.latest.powerWatt
+                         : calorie_model::estimatePowerWatt(
+                               static_cast<float>(liveRpm), res, ble.state.maxResistance,
+                               ble.state.machineType, ble.state.subType);
   Serial.printf("[CSV] %lu,%ld,%d,%.1f,%.3f,%d,%d,%d\n",
-                static_cast<unsigned long>(now), elapsedSeconds(), sample.rpm, sample.speedKmh,
-                distance.total, static_cast<int>(calories.total), sample.powerWatt,
-                ble.state.reportedResistance >= 0 ? ble.state.reportedResistance : ble.state.targetResistance);
+                static_cast<unsigned long>(now), elapsedSeconds(), liveRpm, speed,
+                max(0.0f, currentDistanceKm()), max(0, currentCaloriesKcal()), powerW, res);
 }
-}
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
@@ -258,39 +396,45 @@ void setup() {
 
 void loop() {
   ble.loop();
-  if (ble.state.connected) updateCounters();
-  processWorkoutEvent();
-  const bool connected = ble.state.connected;
-  if (connected != wasConnected) {
-    wasConnected = connected;
+  const uint32_t now = millis();
+  if (ble.state.connected) observeMachineCounters(now);
+  tickWorkout();
+
+  const bool inSession = inWorkoutSession();
+  if (inSession != wasInSession) {
+    wasInSession = inSession;
     otherPage = false;
     otherPageIndex = 0;
-    if (!connected) {
+    if (!inSession) {
       finishWorkout();
-      stopRequested = false;
+      autoStartSuppressed = false;
+    } else {
+      autoStartSuppressed = false;
+      Serial.println("[WORKOUT] connected; pedal or tap the resistance value to start");
     }
-    if (connected) Serial.println("[WORKOUT] connected; tap the resistance value to start");
   }
 
-  if (Serial.available() && Serial.read() == 'H') printWorkoutHistory();
+  while (Serial.available()) {
+    if (Serial.read() == 'H') printWorkoutHistory();
+  }
 
   TouchPoint point;
   if (touch.poll(point)) {
     Serial.printf("[TOUCH] %d,%d\n", point.x, point.y);
-    handleTouch(uiHitTest(connected, otherPage, point.x, point.y));
+    handleTouch(uiHitTest(inSession, otherPage, point.x, point.y));
     draw();
   }
   handleBootButton();
   logWorkoutData();
 
-  const uint32_t now = millis();
-  if (now - lastBatteryMs >= 5000) {
-    lastBatteryMs = now;
+  const uint32_t loopNow = millis();
+  if (loopNow - lastBatteryMs >= 5000) {
+    lastBatteryMs = loopNow;
     batteryPercent = power.batteryPercent();
   }
-  const uint32_t drawInterval = connected ? 250 : (ble.state.scanning ? 50 : 250);
-  if (now - lastDrawMs >= drawInterval) {
-    lastDrawMs = now;
+  const uint32_t drawInterval = inSession ? 250 : (ble.state.scanning ? 50 : 250);
+  if (loopNow - lastDrawMs >= drawInterval) {
+    lastDrawMs = loopNow;
     draw();
   }
   delay(5);

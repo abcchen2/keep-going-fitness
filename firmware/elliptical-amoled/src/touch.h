@@ -15,4 +15,6 @@ class Touch {
  private:
   bool online_ = false;
   bool pressed_ = false;
+  uint32_t lastTouchMs_ = 0;
+  uint32_t lastPinCheckMs_ = 0;
 };

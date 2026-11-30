@@ -9,6 +9,7 @@ FONT_PATH = r"C:\Windows\Fonts\NotoSansSC-VF.ttf"
 BLACK = "#000000"
 WHITE = "#FFFFFF"
 LIME = "#CCFF33"
+LIME_DIM = "#8FB324"
 LIGHT_GRAY = "#B4BAC2"
 MID_GRAY = "#9AA0A8"
 CARD = "#181A1D"
@@ -108,7 +109,7 @@ def device_card(draw, y, name, subtitle, bars, recommended):
     text_top(draw, 72, y + 13, fit_text(name, F32, 270), F32, primary)
     text_top(draw, 72, y + 55, subtitle, F20, secondary)
     signal(draw, 366, y + 62, bars, BLACK if recommended else LIME,
-           LIME if recommended else DISABLED)
+           LIME_DIM if recommended else DISABLED)
 
 
 def pill(draw, text, stop=False):

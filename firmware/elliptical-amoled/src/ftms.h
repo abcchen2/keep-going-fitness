@@ -54,6 +54,7 @@ struct Sample {
 // The current App prefers two-byte resistance and selects 2/3-byte flags by exact packet length.
 bool crossTrainerLayout(const uint8_t* data, size_t len, int& flagSize, int& resSize);
 bool parseCrossTrainerData(const uint8_t* data, size_t len, long localElapsedSec, Sample& out);
+bool parseIndoorBikeData(const uint8_t* data, size_t len, long localElapsedSec, Sample& out);
 
 size_t encodeSetResistance(int level, uint8_t* out);
 size_t encodeRequestControl(uint8_t* out);

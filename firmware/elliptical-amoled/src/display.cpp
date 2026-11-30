@@ -11,8 +11,9 @@ class PsrCanvas : public Arduino_Canvas {
   PsrCanvas(int16_t width, int16_t height, Arduino_G* output)
       : Arduino_Canvas(width, height, output) {
     _framebuffer = static_cast<uint16_t*>(
-        heap_caps_malloc(static_cast<size_t>(width) * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM));
+        heap_caps_aligned_alloc(16, static_cast<size_t>(width) * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM));
   }
+  bool hasBuffer() const { return _framebuffer != nullptr; }
 };
 }
 
@@ -27,8 +28,9 @@ bool Display::begin() {
   }
 
   panel_->setBrightness(200);
-  canvas_ = new PsrCanvas(board::kScreenWidth, board::kScreenHeight, panel_);
-  if (!canvas_->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+  auto* psrCanvas = new PsrCanvas(board::kScreenWidth, board::kScreenHeight, panel_);
+  canvas_ = psrCanvas;
+  if (!psrCanvas->hasBuffer() || !canvas_->begin(GFX_SKIP_OUTPUT_BEGIN)) {
     Serial.println("[DISPLAY] PSRAM framebuffer allocation failed");
     return false;
   }
