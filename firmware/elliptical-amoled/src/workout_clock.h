@@ -2,5 +2,6 @@
 
 #include <stdint.h>
 
-uint32_t workoutUtcSeconds();
+void initWorkoutClock();
+uint64_t workoutUtcMillis();
 void handleClockInput(char input);

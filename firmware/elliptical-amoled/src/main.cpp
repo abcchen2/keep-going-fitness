@@ -40,7 +40,7 @@ uint32_t workoutStartedMs = 0;
 uint32_t workoutElapsedBaseMs = 0;
 uint32_t idleMs = 0;
 uint32_t lastTickMs = 0;
-uint32_t startedAtUtc = 0;
+uint64_t startedAtMs = 0;
 struct SessionAverages {
   uint64_t rpmWeighted = 0, resistanceWeighted = 0, pedalMs = 0;
   uint64_t heartWeighted = 0, heartMs = 0;
@@ -85,12 +85,17 @@ float currentDistanceKm() {
   return -1.0f;
 }
 
-int currentCaloriesKcal() {
-  if (machineCalories.moved) return static_cast<int>(machineCalories.total + 0.5f);
+float currentCaloriesExact() {
+  if (machineCalories.moved) return machineCalories.total;
   if (workoutActive || workoutPaused || workoutAutoPaused || formulaCaloriesKcal > 0.0f) {
-    return static_cast<int>(formulaCaloriesKcal + 0.5f);
+    return formulaCaloriesKcal;
   }
-  return -1;
+  return -1.0f;
+}
+
+int currentCaloriesKcal() {
+  const float exact = currentCaloriesExact();
+  return exact < 0.0f ? -1 : static_cast<int>(exact + 0.5f);
 }
 
 void observeMachineCounters(uint32_t now) {
@@ -103,7 +108,7 @@ void commitStartOrResume() {
   const uint32_t now = millis();
   observeMachineCounters(now);
   if (!workoutActive) {
-    if (!workoutPaused && !workoutAutoPaused) startedAtUtc = workoutUtcSeconds();
+    if (!workoutPaused && !workoutAutoPaused) startedAtMs = workoutUtcMillis();
     workoutStartedMs = now;
     lastTickMs = now;
   }
@@ -141,26 +146,28 @@ void resetWorkoutData() {
   machineDistance = {};
   machineCalories = {};
   averages = {};
-  startedAtUtc = 0;
+  startedAtMs = 0;
 }
 
 void finishWorkout() {
   const long seconds = elapsedSeconds();
   if ((workoutActive || workoutPaused || workoutAutoPaused) && seconds >= 30) {
-    const float savedDist = max(0.0f, currentDistanceKm());
-    const int32_t savedCal = max(0, currentCaloriesKcal());
-    WorkoutRecord record{static_cast<uint32_t>(seconds), savedDist, savedCal, startedAtUtc};
+    WorkoutRecord record{};
+    record.startedAtMs = startedAtMs;
+    record.seconds = static_cast<uint32_t>(seconds);
+    record.distanceM = max(0.0f, currentDistanceKm()) * 1000.0f;
+    record.caloriesKcal = max(0.0f, currentCaloriesExact());
     if (averages.pedalMs) {
-      record.avgRpm = static_cast<double>(averages.rpmWeighted) / averages.pedalMs;
-      record.avgResistance = static_cast<double>(averages.resistanceWeighted) / averages.pedalMs;
+      record.avgRpm = static_cast<float>(static_cast<double>(averages.rpmWeighted) / averages.pedalMs);
+      record.avgResistance = static_cast<float>(static_cast<double>(averages.resistanceWeighted) / averages.pedalMs);
     }
     if (averages.heartMs) {
-      record.avgHeartRate = averages.heartWeighted / averages.heartMs;
+      record.avgHeartRate = static_cast<int16_t>(averages.heartWeighted / averages.heartMs);
       record.maxHeartRate = averages.maxHeart;
     }
     const bool ok = saveWorkout(record);
     if (!ok) ble.showError("记录保存失败");
-    Serial.println(ok ? "[HISTORY] saved (send H to list)" : "[HISTORY] save failed");
+    Serial.println(ok ? "[HISTORY] saved (send H for CSV or J for JSON)" : "[HISTORY] save failed");
   }
   autoStartSuppressed = true;
   resetWorkoutData();
@@ -214,15 +221,16 @@ void tickWorkout() {
     const float sec = dt / 1000.0f;
     const int resistance = activeResistance();
     if (rpmFresh) {
-      averages.rpmWeighted += rpm * dt;
-      averages.resistanceWeighted += resistance * dt;
+      averages.rpmWeighted += static_cast<uint64_t>(rpm) * dt;
+      averages.resistanceWeighted += static_cast<uint64_t>(resistance) * dt;
       averages.pedalMs += dt;
     }
     const int heart = ble.state.latest.heartRateBpm;
-    if (heart > 0 && now - ble.state.heartRateUpdatedAtMs <= kStaleDataMs) {
-      averages.heartWeighted += heart * dt;
+    if (heart > 0 && ble.state.heartRateUpdatedAtMs != 0 &&
+        now - ble.state.heartRateUpdatedAtMs <= kStaleDataMs) {
+      averages.heartWeighted += static_cast<uint64_t>(heart) * dt;
       averages.heartMs += dt;
-      if (heart > averages.maxHeart) averages.maxHeart = heart;
+      if (heart > averages.maxHeart) averages.maxHeart = static_cast<int16_t>(heart);
     }
     formulaDistanceKm += calorie_model::speedKmh(static_cast<float>(rpm), ble.state.machineType) / 3600.0f * sec;
     formulaCaloriesKcal += calorie_model::kcalPerSecond(static_cast<float>(rpm), resistance,
@@ -416,6 +424,7 @@ void setup() {
 
   Wire.begin(board::kI2cSda, board::kI2cScl);
   Wire.setTimeOut(50);
+  initWorkoutClock();
   power.begin();
   batteryPercent = power.batteryPercent();
   displayReady = display.begin();
@@ -448,8 +457,13 @@ void loop() {
 
   while (Serial.available()) {
     const char input = Serial.read();
-    if (input == 'H') printWorkoutHistory();
-    handleClockInput(input);
+    if (input == 'H') {
+      printWorkoutHistory();
+    } else if (input == 'J') {
+      printWorkoutHistoryJson();
+    } else {
+      handleClockInput(input);
+    }
   }
 
   TouchPoint point;

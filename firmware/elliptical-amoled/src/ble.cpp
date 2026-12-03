@@ -1076,8 +1076,12 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
     const bool wide = data[0] & 0x01;
     if ((wide && length >= 3) || !wide) {
       const int heartRate = wide ? (data[1] | (data[2] << 8)) : data[1];
-      state.latest.heartRateBpm = heartRate >= 30 && heartRate <= 250 ? heartRate : -1;
-      state.heartRateUpdatedAtMs = millis();
+      if (heartRate >= 30 && heartRate <= 250) {
+        state.latest.heartRateBpm = heartRate;
+        state.heartRateUpdatedAtMs = millis();
+      } else {
+        state.latest.heartRateBpm = -1;
+      }
     }
     return;
   }
