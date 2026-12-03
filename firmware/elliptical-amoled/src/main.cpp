@@ -11,6 +11,7 @@
 #include "text.h"
 #include "touch.h"
 #include "ui.h"
+#include "workout_clock.h"
 
 namespace {
 constexpr uint32_t kStaleDataMs = 5000;
@@ -39,6 +40,13 @@ uint32_t workoutStartedMs = 0;
 uint32_t workoutElapsedBaseMs = 0;
 uint32_t idleMs = 0;
 uint32_t lastTickMs = 0;
+uint32_t startedAtUtc = 0;
+struct SessionAverages {
+  uint64_t rpmWeighted = 0, resistanceWeighted = 0, pedalMs = 0;
+  uint64_t heartWeighted = 0, heartMs = 0;
+  int16_t maxHeart = -1;
+};
+SessionAverages averages;
 
 int batteryPercent = -1;
 uint32_t lastBatteryMs = 0;
@@ -95,7 +103,9 @@ void commitStartOrResume() {
   const uint32_t now = millis();
   observeMachineCounters(now);
   if (!workoutActive) {
+    if (!workoutPaused && !workoutAutoPaused) startedAtUtc = workoutUtcSeconds();
     workoutStartedMs = now;
+    lastTickMs = now;
   }
   idleMs = 0;
   workoutActive = true;
@@ -130,6 +140,8 @@ void resetWorkoutData() {
   formulaCaloriesKcal = 0.0f;
   machineDistance = {};
   machineCalories = {};
+  averages = {};
+  startedAtUtc = 0;
 }
 
 void finishWorkout() {
@@ -137,7 +149,16 @@ void finishWorkout() {
   if ((workoutActive || workoutPaused || workoutAutoPaused) && seconds >= 30) {
     const float savedDist = max(0.0f, currentDistanceKm());
     const int32_t savedCal = max(0, currentCaloriesKcal());
-    const bool ok = saveWorkout({static_cast<uint32_t>(seconds), savedDist, savedCal});
+    WorkoutRecord record{static_cast<uint32_t>(seconds), savedDist, savedCal, startedAtUtc};
+    if (averages.pedalMs) {
+      record.avgRpm = static_cast<double>(averages.rpmWeighted) / averages.pedalMs;
+      record.avgResistance = static_cast<double>(averages.resistanceWeighted) / averages.pedalMs;
+    }
+    if (averages.heartMs) {
+      record.avgHeartRate = averages.heartWeighted / averages.heartMs;
+      record.maxHeartRate = averages.maxHeart;
+    }
+    const bool ok = saveWorkout(record);
     if (!ok) ble.showError("记录保存失败");
     Serial.println(ok ? "[HISTORY] saved (send H to list)" : "[HISTORY] save failed");
   }
@@ -192,6 +213,17 @@ void tickWorkout() {
   if (workoutActive && ble.state.connected) {
     const float sec = dt / 1000.0f;
     const int resistance = activeResistance();
+    if (rpmFresh) {
+      averages.rpmWeighted += rpm * dt;
+      averages.resistanceWeighted += resistance * dt;
+      averages.pedalMs += dt;
+    }
+    const int heart = ble.state.latest.heartRateBpm;
+    if (heart > 0 && now - ble.state.heartRateUpdatedAtMs <= kStaleDataMs) {
+      averages.heartWeighted += heart * dt;
+      averages.heartMs += dt;
+      if (heart > averages.maxHeart) averages.maxHeart = heart;
+    }
     formulaDistanceKm += calorie_model::speedKmh(static_cast<float>(rpm), ble.state.machineType) / 3600.0f * sec;
     formulaCaloriesKcal += calorie_model::kcalPerSecond(static_cast<float>(rpm), resistance,
                                                         ble.state.maxResistance) * sec;
@@ -415,7 +447,9 @@ void loop() {
   }
 
   while (Serial.available()) {
-    if (Serial.read() == 'H') printWorkoutHistory();
+    const char input = Serial.read();
+    if (input == 'H') printWorkoutHistory();
+    handleClockInput(input);
   }
 
   TouchPoint point;

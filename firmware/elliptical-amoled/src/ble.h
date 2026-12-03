@@ -51,6 +51,7 @@ struct BleState {
   int machineBattery = -1;
   uint32_t lastDataMs = 0;
   uint32_t rpmUpdatedAtMs = 0;
+  uint32_t heartRateUpdatedAtMs = 0;
   uint32_t resistanceCommandAtMs = 0;
   static constexpr int kMaxDevices = 16;
   ScannedDevice devices[kMaxDevices];

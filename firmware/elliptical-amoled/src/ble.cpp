@@ -411,6 +411,7 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
   state.canSetResistance = false;
   state.lastDataMs = 0;
   state.rpmUpdatedAtMs = 0;
+  state.heartRateUpdatedAtMs = 0;
   state.resistanceCommandAtMs = 0;
   v1HasFrame_ = false;
   v1PendingLevel_ = -1;
@@ -943,7 +944,10 @@ void Ble::mergeSample(const ftms::Sample& sample) {
   if (sample.distanceKm >= 0) state.latest.distanceKm = sample.distanceKm;
   if (sample.caloriesKcal >= 0) state.latest.caloriesKcal = sample.caloriesKcal;
   if (sample.powerWatt >= 0) state.latest.powerWatt = sample.powerWatt;
-  if (sample.heartRateBpm >= 0) state.latest.heartRateBpm = sample.heartRateBpm;
+  if (sample.heartRateBpm >= 0) {
+    state.latest.heartRateBpm = sample.heartRateBpm;
+    state.heartRateUpdatedAtMs = now;
+  }
   if (sample.resistanceLevel >= 0) state.latest.resistanceLevel = sample.resistanceLevel;
   if (sample.strides >= 0) state.latest.strides = sample.strides;
   state.latest.elapsedSec = sample.elapsedSec;
@@ -1073,6 +1077,7 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
     if ((wide && length >= 3) || !wide) {
       const int heartRate = wide ? (data[1] | (data[2] << 8)) : data[1];
       state.latest.heartRateBpm = heartRate >= 30 && heartRate <= 250 ? heartRate : -1;
+      state.heartRateUpdatedAtMs = millis();
     }
     return;
   }
