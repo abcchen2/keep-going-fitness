@@ -84,13 +84,13 @@ String fitText(const String& text, const EmbeddedFont& font, int maxWidth) {
   size_t bestBytes = 0;
   while (index < text.length()) {
     nextCodePoint(text, index);
-    const String candidate = text.substring(0, index) + "..";
+    const String candidate = text.substring(0, index) + "…";
     const int width = measureText(candidate, font).width;
     if (width > maxWidth) break;
     bestBytes = index;
   }
-  if (bestBytes == 0) return "..";
-  return text.substring(0, bestBytes) + "..";
+  if (bestBytes == 0) return "…";
+  return text.substring(0, bestBytes) + "…";
 }
 
 void drawText(Arduino_GFX& gfx, int x, int baseline, const String& text, const EmbeddedFont& font, uint16_t color) {

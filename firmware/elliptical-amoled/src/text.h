@@ -28,11 +28,18 @@ struct TextMetrics {
 extern const EmbeddedFont kFont20;
 extern const EmbeddedFont kFont21;
 extern const EmbeddedFont kFont22;
+extern const EmbeddedFont kFont24;
 extern const EmbeddedFont kFont26;
+extern const EmbeddedFont kFont28;
 extern const EmbeddedFont kFont30;
 extern const EmbeddedFont kFont32;
+extern const EmbeddedFont kFont34;
+extern const EmbeddedFont kFont40;
 extern const EmbeddedFont kFont46;
+extern const EmbeddedFont kFont52;
+extern const EmbeddedFont kFont56;
 extern const EmbeddedFont kFont66;
+extern const EmbeddedFont kFont72;
 extern const EmbeddedFont kFont128;
 
 TextMetrics measureText(const String& text, const EmbeddedFont& font);

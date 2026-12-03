@@ -4,7 +4,7 @@
 #include <Preferences.h>
 
 namespace {
-constexpr size_t kCapacity = 30;
+constexpr size_t kCapacity = kWorkoutHistoryCapacity;
 
 template <typename Record>
 bool readRecords(Preferences& prefs, const char* key, Record* records, size_t& count) {
@@ -75,6 +75,39 @@ bool saveWorkout(const WorkoutRecord& record) {
   memmove(records + 1, records, (count - 1) * sizeof(record));
   records[0] = record;
   const size_t bytes = count * sizeof(record);
+  return prefs.putBytes("sessions3", records, bytes) == bytes;
+}
+
+bool loadWorkouts(WorkoutRecord* records, int& count) {
+  count = 0;
+  Preferences prefs;
+  if (!prefs.begin("workouts", true)) {
+    // The namespace does not exist until the first save: that is an empty history, not an error.
+    return true;
+  }
+  size_t loaded = 0;
+  const bool ok = load(prefs, records, loaded);
+  count = ok ? static_cast<int>(loaded) : 0;
+  return ok;
+}
+
+bool deleteWorkout(int index, const WorkoutRecord& expected) {
+  Preferences prefs;
+  WorkoutRecord records[kCapacity];
+  size_t count;
+  if (!prefs.begin("workouts") || !load(prefs, records, count)) return false;
+  if (index < 0 || static_cast<size_t>(index) >= count) return false;
+  if (memcmp(&records[index], &expected, sizeof(WorkoutRecord)) != 0) return false;
+  memmove(records + index, records + index + 1, (count - index - 1) * sizeof(WorkoutRecord));
+  --count;
+  if (count == 0) {
+    // Remove legacy keys too, otherwise load() would fall back to them.
+    for (const char* key : {"sessions3", "sessions2", "sessions1"}) {
+      if (prefs.isKey(key) && !prefs.remove(key)) return false;
+    }
+    return true;
+  }
+  const size_t bytes = count * sizeof(WorkoutRecord);
   return prefs.putBytes("sessions3", records, bytes) == bytes;
 }
 

@@ -68,6 +68,7 @@ class Ble {
   void loop();
   bool connectToDevice(int index);
   void disconnect();
+  void cancelConnect();
   bool setResistance(int level);
   bool startWorkout();
   bool pauseWorkout();

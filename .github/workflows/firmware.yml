@@ -30,6 +30,11 @@ jobs:
         run: |
           c++ -std=c++17 test/protocol_workout.cpp src/ftms.cpp -o "$RUNNER_TEMP/protocol_workout"
           "$RUNNER_TEMP/protocol_workout"
+      - name: Render UI previews on the host
+        run: |
+          c++ -std=c++17 -Itools/preview -Isrc tools/preview/render.cpp src/ui.cpp src/text.cpp -o "$RUNNER_TEMP/ui_preview"
+          mkdir -p "$RUNNER_TEMP/preview"
+          "$RUNNER_TEMP/ui_preview" "$RUNNER_TEMP/preview"
       - name: Build firmware
         run: |
           python -m pip install platformio==6.2.0

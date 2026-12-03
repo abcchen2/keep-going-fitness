@@ -3,8 +3,8 @@
 #include <math.h>
 
 namespace {
-constexpr uint32_t kScanDurationMs = 12000;
-constexpr int kMaxReconnectAttempts = 3;
+constexpr uint32_t kScanDurationMs = 30000;  // 未找到设备 after 30 s
+constexpr uint32_t kMaxReconnectDelayMs = 5000;
 constexpr uint16_t kFtmsService = 0x1826;
 constexpr uint16_t kV2Service = 0x8800;
 constexpr uint16_t kV1Services[] = {0xFFE0, 0xFFF0, 0xFFC0};
@@ -204,18 +204,12 @@ void Ble::loop() {
   }
   if (state.reconnecting && !client_ && !state.connecting && static_cast<int32_t>(now - reconnectAtMs_) >= 0) {
     if (!connectToAddress(lastConnectedAddress_, lastConnectedName_)) {
-      if (reconnectAttempts_ < kMaxReconnectAttempts) {
-        ++reconnectAttempts_;
-        state.reconnecting = true;
-        state.status = "断线重连中";
-        reconnectAtMs_ = millis() + static_cast<uint32_t>(reconnectAttempts_) * 1500;
-        Serial.printf("[BLE] reconnect attempt %d scheduled\n", reconnectAttempts_);
-      } else {
-        state.reconnecting = false;
-        restoreResistanceOnConnect_ = false;
-        state.status = "连接已断开";
-        setError("重连失败，已断开");
-      }
+      // Keep retrying; the workout layer gives up after 10 minutes and calls disconnect().
+      ++reconnectAttempts_;
+      state.reconnecting = true;
+      state.status = "断线重连中";
+      reconnectAtMs_ = millis() + min(static_cast<uint32_t>(reconnectAttempts_) * 1500, kMaxReconnectDelayMs);
+      Serial.printf("[BLE] reconnect attempt %d scheduled\n", reconnectAttempts_);
     }
     return;
   }
@@ -535,6 +529,16 @@ void Ble::disconnect() {
   }
 }
 
+void Ble::cancelConnect() {
+  if (pendingConnectIndex_ >= 0) {
+    pendingConnectIndex_ = -1;
+    state.connecting = false;
+    state.status = "扫描停止";
+    return;
+  }
+  if (state.connecting && !state.reconnecting) disconnect();
+}
+
 bool Ble::clientIsConnected() const {
   return client_ && client_->isConnected();
 }
@@ -585,13 +589,12 @@ void Ble::processDisconnect(NimBLEClient* client, uint32_t connectionId) {
     return;
   }
 
-  if (wasConnected && reconnectAttempts_ < kMaxReconnectAttempts) {
+  if (wasConnected) {
     reconnectAttempts_ = 1;
     restoreResistanceOnConnect_ = true;
     savedTargetResistance_ = state.targetResistance;
     state.reconnecting = true;
     state.status = "断线重连中";
-    setError("断线重连中");
     reconnectAtMs_ = millis() + 1500;
     Serial.println("[BLE] link lost; reconnect attempt 1 scheduled");
     return;

@@ -14,6 +14,12 @@ struct WorkoutRecord {
 };
 static_assert(sizeof(WorkoutRecord) == 32, "sessions3 on-flash layout");
 
+constexpr int kWorkoutHistoryCapacity = 30;
+
 bool saveWorkout(const WorkoutRecord& record);
+// Newest first. Returns false when the stored history cannot be read.
+bool loadWorkouts(WorkoutRecord* records, int& count);
+// Deletes the record at index if it still matches `expected` (guards against a stale list).
+bool deleteWorkout(int index, const WorkoutRecord& expected);
 void printWorkoutHistory();
 void printWorkoutHistoryJson();

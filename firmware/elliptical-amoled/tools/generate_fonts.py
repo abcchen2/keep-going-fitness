@@ -1,34 +1,42 @@
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src"
-FONT_PATH = Path(r"C:\Windows\Fonts\NotoSansSC-VF.ttf")
+FONT_PATH = Path(os.environ.get("NOTO_SANS_SC", r"C:\Windows\Fonts\NotoSansSC-VF.ttf"))
 OUTPUT = SOURCE / "fonts.h"
 
 ASCII = "".join(chr(value) for value in range(32, 127))
-BASE_CHARS = "正在扫描停止重新其他设备个椭圆机信号强中弱蓝牙未找到点选择连接失败已断开支援持运动里程千卡瓦阻力量级暂停继续等待数据无可用手表请重试更多优先返回下批未知模式电量开机·›…"
+BASE_CHARS = "·›…"  # everything else is collected from src/*.cpp
 DIGITS = "0123456789:.%/-+?"
+# (declaration, array name, pixel size, weight, characters): "all" = ASCII + interface text,
+# "digits" = numbers only, anything else = numbers plus those extra characters.
 FONTS = [
-    ("kFont20", "font20", 20, 500, False),
-    ("kFont21", "font21", 21, 500, False),
-    ("kFont22", "font22", 22, 400, False),
-    ("kFont26", "font26", 26, 600, False),
-    ("kFont30", "font30", 30, 700, True),
-    ("kFont32", "font32", 32, 700, False),
-    ("kFont46", "font46", 46, 700, True),
-    ("kFont66", "font66", 66, 700, True),
-    ("kFont128", "font128", 128, 800, True),
+    ("kFont20", "font20", 20, 500, "all"),
+    ("kFont21", "font21", 21, 500, "all"),
+    ("kFont22", "font22", 22, 400, "all"),
+    ("kFont24", "font24", 24, 600, "all"),
+    ("kFont26", "font26", 26, 600, "all"),
+    ("kFont28", "font28", 28, 700, "all"),
+    ("kFont30", "font30", 30, 700, "all"),
+    ("kFont32", "font32", 32, 700, "all"),
+    ("kFont34", "font34", 34, 700, "digits"),
+    ("kFont40", "font40", 40, 700, "digits"),
+    ("kFont46", "font46", 46, 700, "digits"),
+    ("kFont52", "font52", 52, 700, "结束运动"),
+    ("kFont56", "font56", 56, 700, "digits"),
+    ("kFont66", "font66", 66, 700, "digits"),
+    ("kFont72", "font72", 72, 700, "digits"),
+    ("kFont128", "font128", 128, 800, "digits"),
 ]
 
 
 def interface_characters():
     characters = set(BASE_CHARS)
-    for name in ("main.cpp", "ui.cpp", "ble.cpp"):
-        path = SOURCE / name
-        if path.exists():
-            characters.update(char for char in path.read_text(encoding="utf-8") if ord(char) > 127)
+    for path in sorted(SOURCE.glob("*.cpp")):
+        characters.update(char for char in path.read_text(encoding="utf-8") if ord(char) > 127)
     return "".join(sorted(characters))
 
 
@@ -67,10 +75,15 @@ def byte_array(name, data):
     return "\n".join(lines)
 
 
-def generate_font(declaration, name, size, weight, digits_only, characters):
+def generate_font(declaration, name, size, weight, charset, characters):
     font = ImageFont.truetype(str(FONT_PATH), size)
     font.set_variation_by_axes([weight])
-    selected = sorted(set(DIGITS if digits_only else ASCII + characters))
+    if charset == "all":
+        selected = sorted(set(ASCII + characters))
+    elif charset == "digits":
+        selected = sorted(set(DIGITS))
+    else:
+        selected = sorted(set(DIGITS + charset))
     bitmaps = bytearray()
     glyphs = []
     for character in selected:

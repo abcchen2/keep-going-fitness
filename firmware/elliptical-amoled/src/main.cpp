@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <Wire.h>
 
 #include "ble.h"
@@ -15,29 +16,63 @@
 
 namespace {
 constexpr uint32_t kStaleDataMs = 5000;
-constexpr uint32_t kAutoPauseIdleMs = 60000;
+constexpr uint32_t kAutoPauseIdleMs = 5000;           // stop pedaling -> pause
+constexpr uint32_t kAutoEndMs = 10UL * 60UL * 1000UL;  // paused or disconnected for 10 min -> end and save
 constexpr uint32_t kTickIntervalMs = 1000;
 constexpr uint32_t kMaxTickDeltaMs = 2000;
+constexpr uint32_t kHoldShowMs = 1000;  // long press becomes visible after 1 s
+constexpr uint32_t kHoldEndMs = 3000;   // and ends the workout at 3 s
+constexpr uint32_t kHintMs = 5000;
+constexpr uint32_t kLowBatteryToastMs = 3000;
+constexpr int kLowBatteryToastPercent = 10;
+constexpr int kTapSlop = 14;
 
 Display display;
 Touch touch;
 Power power;
 bool displayReady = false;
-bool otherPage = false;
-int otherPageIndex = 0;
-String drawnAddresses[2];
-bool otherDevicesShown = false;
 
+// ----- Screens --------------------------------------------------------------------------------
+enum class AppScreen : uint8_t { Scan, Others, History, Detail, Detail2, DeleteConfirm, Done };
+AppScreen app = AppScreen::Scan;
+AppScreen deleteReturn = AppScreen::Detail;
+
+// Scan / connect
+DeviceView connectTarget;
+String connectAddress;
+bool connectFailed = false;
+bool connectCanceled = false;
+bool connectAttempt = false;  // a connection attempt is pending or running
+int othersIndex[BleState::kMaxDevices];
+int othersCount = 0;
+int othersScroll = 0;
+
+// History
+WorkoutRecord historyRecords[kWorkoutHistoryCapacity];
+int historyCount = 0;
+HistoryLoad historyLoad = HistoryLoad::Loading;
+bool historyLoadPending = false;
+bool resumeScanAfterHistory = false;
+int historyScroll = 0;
+int selectedRecord = -1;
+bool deleteFailed = false;
+
+// Workout
+DoneView doneView;
 SessionCounter machineDistance, machineCalories;
 float formulaDistanceKm = 0.0f;
 float formulaCaloriesKcal = 0.0f;
 bool wasInSession = false;
 bool workoutActive = false;
-bool workoutPaused = false;
-bool workoutAutoPaused = false;
+bool workoutPaused = false;      // paused by tapping the time
+bool workoutAutoPaused = false;  // paused because pedaling stopped or the link dropped
+bool pauseNeedsStop = false;     // after a manual pause, pedaling resumes only after it stopped once
 bool autoStartSuppressed = false;
+bool wasReconnecting = false;
 uint32_t workoutStartedMs = 0;
 uint32_t workoutElapsedBaseMs = 0;
+uint32_t pausedSinceMs = 0;
+uint32_t reconnectSinceMs = 0;
 uint32_t idleMs = 0;
 uint32_t lastTickMs = 0;
 uint64_t startedAtMs = 0;
@@ -48,6 +83,27 @@ struct SessionAverages {
 };
 SessionAverages averages;
 
+// Overlays
+bool holding = false;
+float holdProgress = 0;
+uint32_t hintUntilMs = 0;
+bool hintChecked = false;
+uint32_t lowBatteryUntilMs = 0;
+bool lowBatteryLatched = false;
+
+// Touch gesture
+struct Gesture {
+  bool down = false;
+  int startX = 0, startY = 0, x = 0, y = 0;
+  uint32_t startMs = 0;
+  bool moved = false;
+  bool timeHold = false;
+  bool consumed = false;
+  int scrollStart = 0;
+  UiScreen screen = UiScreen::Scan;
+};
+Gesture gesture;
+
 int batteryPercent = -1;
 uint32_t lastBatteryMs = 0;
 uint32_t lastDrawMs = 0;
@@ -55,8 +111,13 @@ uint32_t lastDataLogMs = 0;
 bool bootPressed = false;
 uint32_t bootPressedAt = 0;
 
+// ----- Workout bookkeeping -------------------------------------------------------------------
 bool inWorkoutSession() {
   return ble.state.connected || ble.state.reconnecting;
+}
+
+bool hasWorkoutData() {
+  return workoutActive || workoutPaused || workoutAutoPaused || workoutElapsedBaseMs > 0;
 }
 
 long elapsedSeconds() {
@@ -77,19 +138,23 @@ bool isRpmFresh(uint32_t now) {
          (now - ble.state.rpmUpdatedAtMs <= kStaleDataMs);
 }
 
+int freshHeartRate(uint32_t now) {
+  const int heart = ble.state.latest.heartRateBpm;
+  if (heart <= 0 || ble.state.heartRateUpdatedAtMs == 0 || now - ble.state.heartRateUpdatedAtMs > kStaleDataMs) {
+    return -1;
+  }
+  return heart;
+}
+
 float currentDistanceKm() {
   if (machineDistance.moved) return machineDistance.total;
-  if (workoutActive || workoutPaused || workoutAutoPaused || formulaDistanceKm > 0.0f) {
-    return formulaDistanceKm;
-  }
+  if (hasWorkoutData() || formulaDistanceKm > 0.0f) return formulaDistanceKm;
   return -1.0f;
 }
 
 float currentCaloriesExact() {
   if (machineCalories.moved) return machineCalories.total;
-  if (workoutActive || workoutPaused || workoutAutoPaused || formulaCaloriesKcal > 0.0f) {
-    return formulaCaloriesKcal;
-  }
+  if (hasWorkoutData() || formulaCaloriesKcal > 0.0f) return formulaCaloriesKcal;
   return -1.0f;
 }
 
@@ -108,7 +173,7 @@ void commitStartOrResume() {
   const uint32_t now = millis();
   observeMachineCounters(now);
   if (!workoutActive) {
-    if (!workoutPaused && !workoutAutoPaused) startedAtMs = workoutUtcMillis();
+    if (!workoutPaused && !workoutAutoPaused && workoutElapsedBaseMs == 0) startedAtMs = workoutUtcMillis();
     workoutStartedMs = now;
     lastTickMs = now;
   }
@@ -116,6 +181,7 @@ void commitStartOrResume() {
   workoutActive = true;
   workoutPaused = false;
   workoutAutoPaused = false;
+  pauseNeedsStop = false;
   Serial.println("[WORKOUT] start/resume");
 }
 
@@ -124,6 +190,7 @@ void commitPause(bool automatic) {
     workoutElapsedBaseMs += millis() - workoutStartedMs;
     workoutActive = false;
   }
+  pausedSinceMs = millis();
   if (automatic) {
     workoutAutoPaused = true;
     workoutPaused = false;
@@ -131,6 +198,7 @@ void commitPause(bool automatic) {
   } else {
     workoutPaused = true;
     workoutAutoPaused = false;
+    pauseNeedsStop = true;
     Serial.println("[WORKOUT] pause");
   }
 }
@@ -139,6 +207,7 @@ void resetWorkoutData() {
   workoutActive = false;
   workoutPaused = false;
   workoutAutoPaused = false;
+  pauseNeedsStop = false;
   workoutElapsedBaseMs = 0;
   idleMs = 0;
   formulaDistanceKm = 0.0f;
@@ -149,9 +218,10 @@ void resetWorkoutData() {
   startedAtMs = 0;
 }
 
-void finishWorkout() {
+SaveResult finishWorkout() {
   const long seconds = elapsedSeconds();
-  if ((workoutActive || workoutPaused || workoutAutoPaused) && seconds >= 30) {
+  SaveResult result = SaveResult::TooShort;
+  if (hasWorkoutData() && seconds >= 30) {
     WorkoutRecord record{};
     record.startedAtMs = startedAtMs;
     record.seconds = static_cast<uint32_t>(seconds);
@@ -162,20 +232,43 @@ void finishWorkout() {
       record.avgResistance = static_cast<float>(static_cast<double>(averages.resistanceWeighted) / averages.pedalMs);
     }
     if (averages.heartMs) {
+      // Only the time with a heart-rate reading counts towards the average.
       record.avgHeartRate = static_cast<int16_t>(averages.heartWeighted / averages.heartMs);
       record.maxHeartRate = averages.maxHeart;
     }
     const bool ok = saveWorkout(record);
-    if (!ok) ble.showError("记录保存失败");
+    result = ok ? SaveResult::Saved : SaveResult::Failed;
     Serial.println(ok ? "[HISTORY] saved (send H for CSV or J for JSON)" : "[HISTORY] save failed");
   }
   autoStartSuppressed = true;
   resetWorkoutData();
+  return result;
 }
 
-void leaveWorkout() {
-  finishWorkout();
+// Ends the session. With workout data the summary screen follows; otherwise back to scanning.
+void endWorkout() {
+  holding = false;
+  const bool hadWorkout = hasWorkoutData();
+  doneView.elapsedSeconds = elapsedSeconds();
+  doneView.distanceKm = currentDistanceKm();
+  doneView.caloriesKcal = currentCaloriesKcal();
+  if (ble.state.connected) ble.stopWorkout();
+  doneView.saved = finishWorkout();
   ble.disconnect();
+  app = hadWorkout ? AppScreen::Done : AppScreen::Scan;
+  Serial.println("[WORKOUT] ended");
+}
+
+void togglePause() {
+  if (!ble.state.connected) return;
+  hintUntilMs = 0;
+  if (workoutActive) {
+    if (!ble.pauseWorkout()) return;
+    commitPause(false);
+  } else {
+    if (!ble.startWorkout()) return;
+    commitStartOrResume();
+  }
 }
 
 void tickWorkout() {
@@ -194,15 +287,26 @@ void tickWorkout() {
   const bool rpmFresh = isRpmFresh(now);
   const int rpm = rpmFresh ? ble.state.latest.rpm : 0;
 
-  if (ble.state.reconnecting && workoutActive) {
-    commitPause(true);
+  if (ble.state.reconnecting) {
+    if (workoutActive) commitPause(true);  // the clock stops while disconnected
     return;
   }
 
-  if (!workoutActive && !workoutPaused && !workoutAutoPaused) {
+  if (!hasWorkoutData()) {
     if (!rpmFresh) {
       autoStartSuppressed = false;
     } else if (!autoStartSuppressed && ble.state.connected) {
+      ble.startWorkout();
+      commitStartOrResume();
+    }
+    return;
+  }
+
+  if (workoutPaused) {
+    // Manual pause: pedaling continues the workout, but only after the pedals stopped once.
+    if (!rpmFresh) {
+      pauseNeedsStop = false;
+    } else if (!pauseNeedsStop && ble.state.connected) {
       ble.startWorkout();
       commitStartOrResume();
     }
@@ -225,9 +329,8 @@ void tickWorkout() {
       averages.resistanceWeighted += static_cast<uint64_t>(resistance) * dt;
       averages.pedalMs += dt;
     }
-    const int heart = ble.state.latest.heartRateBpm;
-    if (heart > 0 && ble.state.heartRateUpdatedAtMs != 0 &&
-        now - ble.state.heartRateUpdatedAtMs <= kStaleDataMs) {
+    const int heart = freshHeartRate(now);
+    if (heart > 0) {
       averages.heartWeighted += static_cast<uint64_t>(heart) * dt;
       averages.heartMs += dt;
       if (heart > averages.maxHeart) averages.maxHeart = static_cast<int16_t>(heart);
@@ -243,131 +346,429 @@ void tickWorkout() {
   }
 }
 
+void checkAutoEnd() {
+  if (!inWorkoutSession()) return;
+  const uint32_t now = millis();
+  if (ble.state.reconnecting) {
+    if (!wasReconnecting) reconnectSinceMs = now;
+    wasReconnecting = true;
+    if (now - reconnectSinceMs >= kAutoEndMs) {
+      Serial.println("[WORKOUT] no reconnect for 10 minutes");
+      endWorkout();
+    }
+    return;
+  }
+  if (wasReconnecting) {
+    wasReconnecting = false;
+    pausedSinceMs = now;  // the pause timer restarts once the link is back
+  }
+  if ((workoutPaused || workoutAutoPaused) && now - pausedSinceMs >= kAutoEndMs) {
+    Serial.println("[WORKOUT] paused for 10 minutes");
+    endWorkout();
+  }
+}
+
+// ----- History ----------------------------------------------------------------------------------
+void openHistory() {
+  if (ble.state.scanning) {
+    ble.stopScan();
+    resumeScanAfterHistory = true;
+  }
+  historyLoad = HistoryLoad::Loading;
+  historyLoadPending = true;
+  historyScroll = 0;
+  app = AppScreen::History;
+}
+
+void loadHistory() {
+  historyLoadPending = false;
+  historyLoad = loadWorkouts(historyRecords, historyCount) ? HistoryLoad::Ready : HistoryLoad::Failed;
+  historyScroll = constrain(historyScroll, 0, uiListMaxScroll(historyCount));
+}
+
+void closeHistory() {
+  app = AppScreen::Scan;
+  if (resumeScanAfterHistory) {
+    resumeScanAfterHistory = false;
+    connectFailed = false;
+    ble.startScan();
+  }
+}
+
+// ----- Views ------------------------------------------------------------------------------------
+DeviceView deviceView(const ScannedDevice& device) {
+  DeviceView view;
+  view.name = device.name;
+  view.rssi = device.rssi;
+  view.preferred = device.preferred;
+  return view;
+}
+
+ScanView buildScanView() {
+  ScanView view;
+  view.spinnerDeg = fmodf(millis() * 0.24f, 360.0f);
+  view.deviceCount = min(ble.state.deviceCount, ScanView::kMaxDevices);
+  for (int i = 0; i < view.deviceCount; ++i) view.devices[i] = deviceView(ble.state.devices[i]);
+  if (ble.state.connecting && !ble.state.reconnecting) {
+    view.mode = ScanMode::Connecting;
+  } else if (connectFailed) {
+    view.mode = ScanMode::ConnectFail;
+  } else if (ble.state.status == "蓝牙不可用") {
+    view.mode = ScanMode::Unavailable;
+  } else if (ble.state.scanning) {
+    view.mode = ScanMode::Scanning;
+  } else if (ble.state.deviceCount == 0) {
+    view.mode = ScanMode::Empty;
+  } else {
+    view.mode = ScanMode::Stopped;
+  }
+  view.target = connectTarget;
+  return view;
+}
+
+// Devices that are not among the two elliptical cards on the scan page.
+void buildOthers() {
+  othersCount = 0;
+  int preferredShown = 0;
+  for (int i = 0; i < ble.state.deviceCount; ++i) {
+    if (ble.state.devices[i].preferred && preferredShown < 2) {
+      ++preferredShown;
+      continue;
+    }
+    othersIndex[othersCount++] = i;
+  }
+}
+
+int preferredBleIndex(int slot) {
+  int seen = 0;
+  for (int i = 0; i < ble.state.deviceCount; ++i) {
+    if (!ble.state.devices[i].preferred) continue;
+    if (seen++ == slot) return i;
+  }
+  return -1;
+}
+
+WorkoutView buildWorkoutView() {
+  const uint32_t now = millis();
+  const bool rpmFresh = isRpmFresh(now);
+  const int liveRpm = rpmFresh ? ble.state.latest.rpm : 0;
+  const bool hasAnySessionData = hasWorkoutData() || ble.state.lastDataMs != 0;
+
+  WorkoutView view;
+  view.active = workoutActive;
+  view.paused = workoutPaused || workoutAutoPaused;
+  view.reconnecting = ble.state.reconnecting;
+  view.holding = holding;
+  view.holdProgress = holdProgress;
+  view.batteryPercent = batteryPercent;
+  view.elapsedSeconds = elapsedSeconds();
+  view.resistance = activeResistance();
+  view.minResistance = ble.state.minResistance;
+  view.maxResistance = ble.state.maxResistance;
+  view.canSetResistance = ble.state.canSetResistance && ble.state.connected;
+  view.rpm = hasAnySessionData ? liveRpm : -1;
+  if (workoutActive || rpmFresh) {
+    view.speedKmh = (rpmFresh && ble.state.latest.speedKmh >= 0.0f)
+                        ? ble.state.latest.speedKmh
+                        : calorie_model::speedKmh(static_cast<float>(liveRpm), ble.state.machineType);
+  } else {
+    view.speedKmh = hasAnySessionData ? 0.0f : -1.0f;
+  }
+  view.heartRate = freshHeartRate(now);
+  view.distanceKm = currentDistanceKm();
+  view.caloriesKcal = currentCaloriesKcal();
+  if (rpmFresh && ble.state.latest.powerWatt >= 0) {
+    view.powerWatt = ble.state.latest.powerWatt;
+  } else if (rpmFresh) {
+    view.powerWatt = calorie_model::estimatePowerWatt(static_cast<float>(liveRpm), view.resistance,
+                                                      ble.state.maxResistance, ble.state.machineType,
+                                                      ble.state.subType);
+  } else {
+    view.powerWatt = hasAnySessionData ? 0 : -1;
+  }
+
+  const String& error = ble.state.lastError;
+  if (error.length()) {
+    view.toast = WorkoutToast::Error;
+    const bool resistanceError = error.indexOf("调档") >= 0 || error.indexOf("控制") >= 0 || error.indexOf("解锁") >= 0;
+    view.toastText = resistanceError ? "阻力设置失败，已恢复为 " + String(view.resistance) + " 级" : error;
+  } else if (lowBatteryUntilMs && static_cast<int32_t>(lowBatteryUntilMs - now) > 0) {
+    view.toast = WorkoutToast::Error;
+    view.toastText = "电量低，请及时充电";
+  } else if (hintUntilMs && static_cast<int32_t>(hintUntilMs - now) > 0) {
+    view.toast = WorkoutToast::Hint;
+    view.toastText = "点时间暂停，长按 3 秒结束";
+  }
+  return view;
+}
+
+DetailView buildDetailView() {
+  DetailView view;
+  if (selectedRecord >= 0 && selectedRecord < historyCount) view.record = historyRecords[selectedRecord];
+  view.nowUtcMs = workoutUtcMillis();
+  view.deleteFailed = deleteFailed;
+  return view;
+}
+
+UiScreen currentScreen() {
+  if (app == AppScreen::Done) return UiScreen::Done;
+  if (inWorkoutSession()) return ble.state.reconnecting ? UiScreen::WorkoutDisconnected : UiScreen::Workout;
+  switch (app) {
+    case AppScreen::Others: return UiScreen::Others;
+    case AppScreen::History: return UiScreen::History;
+    case AppScreen::Detail: return UiScreen::Detail;
+    case AppScreen::Detail2: return UiScreen::Detail2;
+    case AppScreen::DeleteConfirm: return UiScreen::DeleteConfirm;
+    default: return UiScreen::Scan;
+  }
+}
+
 void draw() {
   if (!displayReady) return;
-  const uint32_t now = millis();
-  if (inWorkoutSession()) {
-    const bool rpmFresh = isRpmFresh(now);
-    const int liveRpm = rpmFresh ? ble.state.latest.rpm : 0;
-    const bool hasAnySessionData = workoutActive || workoutPaused || workoutAutoPaused || ble.state.lastDataMs != 0;
-
-    WorkoutView view;
-    view.active = workoutActive;
-    view.paused = workoutPaused;
-    view.autoPaused = workoutAutoPaused;
-    view.reconnecting = ble.state.reconnecting;
-    view.batteryPercent = batteryPercent;
-    view.elapsedSeconds = elapsedSeconds();
-    view.resistance = activeResistance();
-    view.minResistance = ble.state.minResistance;
-    view.maxResistance = ble.state.maxResistance;
-    view.canSetResistance = ble.state.canSetResistance;
-    view.error = ble.state.lastError;
-    view.sample = ble.state.latest;
-    view.sample.elapsedSec = view.elapsedSeconds;
-    view.sample.rpm = hasAnySessionData ? liveRpm : -1;
-    if (workoutActive || rpmFresh) {
-      view.sample.speedKmh = (rpmFresh && ble.state.latest.speedKmh >= 0.0f)
-                                 ? ble.state.latest.speedKmh
-                                 : calorie_model::speedKmh(static_cast<float>(liveRpm), ble.state.machineType);
-    } else {
-      view.sample.speedKmh = hasAnySessionData ? 0.0f : -1.0f;
+  Arduino_GFX& gfx = display.canvas();
+  switch (currentScreen()) {
+    case UiScreen::Workout:
+    case UiScreen::WorkoutDisconnected:
+      uiDrawWorkout(gfx, buildWorkoutView());
+      break;
+    case UiScreen::Done:
+      uiDrawDone(gfx, doneView);
+      break;
+    case UiScreen::Others: {
+      buildOthers();
+      OthersView view;
+      view.deviceCount = othersCount;
+      for (int i = 0; i < othersCount; ++i) view.devices[i] = deviceView(ble.state.devices[othersIndex[i]]);
+      view.scroll = othersScroll = constrain(othersScroll, 0, uiListMaxScroll(othersCount));
+      uiDrawOthers(gfx, view);
+      break;
     }
-    view.sample.distanceKm = currentDistanceKm();
-    view.sample.caloriesKcal = currentCaloriesKcal();
-    if (rpmFresh && ble.state.latest.powerWatt >= 0) {
-      view.sample.powerWatt = ble.state.latest.powerWatt;
-    } else if (rpmFresh) {
-      view.sample.powerWatt = calorie_model::estimatePowerWatt(
-          static_cast<float>(liveRpm), view.resistance, ble.state.maxResistance,
-          ble.state.machineType, ble.state.subType);
-    } else {
-      view.sample.powerWatt = hasAnySessionData ? 0 : -1;
+    case UiScreen::History: {
+      HistoryView view;
+      view.load = historyLoad;
+      view.records = historyRecords;
+      view.count = historyCount;
+      view.scroll = historyScroll;
+      view.nowUtcMs = workoutUtcMillis();
+      view.spinnerDeg = fmodf(millis() * 0.36f, 360.0f);
+      uiDrawHistory(gfx, view);
+      break;
     }
-    uiDrawWorkout(display.canvas(), view);
-  } else {
-    otherPageIndex = constrain(otherPageIndex, 0, uiOtherPageCount(ble.state) - 1);
-    for (int slot = 0; slot < 2; ++slot) {
-      const int index = uiDeviceIndexAt(ble.state, otherPage, otherPageIndex, slot);
-      drawnAddresses[slot] = index >= 0 ? ble.state.devices[index].address : "";
-    }
-    otherDevicesShown = uiDeviceIndexAt(ble.state, true, 0, 0) >= 0;
-    uiDrawScan(display.canvas(), ble.state, otherPage, otherPageIndex);
+    case UiScreen::Detail:
+      uiDrawDetail(gfx, buildDetailView());
+      break;
+    case UiScreen::Detail2:
+      uiDrawDetail2(gfx, buildDetailView());
+      break;
+    case UiScreen::DeleteConfirm:
+      uiDrawDeleteConfirm(gfx, buildDetailView());
+      break;
+    case UiScreen::Scan:
+      uiDrawScan(gfx, buildScanView());
+      break;
   }
   display.flush();
 }
 
-void toggleWorkout() {
-  if (!ble.state.connected) {
-    if (!ble.state.reconnecting) ble.startScan();
-    return;
-  }
-  if (workoutActive || workoutAutoPaused) {
-    if (!ble.pauseWorkout()) return;
-    commitPause(false);
-  } else {
-    if (!ble.startWorkout()) return;
-    commitStartOrResume();
-  }
+// ----- Input --------------------------------------------------------------------------------------
+void connectTo(int bleIndex) {
+  if (bleIndex < 0 || bleIndex >= ble.state.deviceCount) return;
+  connectTarget = deviceView(ble.state.devices[bleIndex]);
+  connectAddress = ble.state.devices[bleIndex].address;
+  connectFailed = false;
+  connectCanceled = false;
+  app = AppScreen::Scan;
+  connectAttempt = ble.connectToDevice(bleIndex);
 }
 
-void handleTouch(UiAction action) {
-  if (inWorkoutSession()) {
-    if (ble.state.reconnecting) return;
-    switch (action) {
-      case UiAction::StartPause:
-        toggleWorkout();
-        break;
-      case UiAction::Decrease: {
-        const int base = activeResistance();
-        if (base > ble.state.minResistance) ble.setResistance(base - 1);
-        break;
-      }
-      case UiAction::Increase: {
-        const int base = activeResistance();
-        if (base < ble.state.maxResistance) ble.setResistance(base + 1);
-        break;
-      }
-      default:
-        break;
-    }
-    return;
-  }
+void changeResistance(int delta) {
+  hintUntilMs = 0;
+  if (!ble.state.connected) return;
+  const int target = activeResistance() + delta;
+  if (target >= ble.state.minResistance && target <= ble.state.maxResistance) ble.setResistance(target);
+}
 
-  switch (action) {
-    case UiAction::Card0:
-    case UiAction::Card1: {
-      const int slot = action == UiAction::Card0 ? 0 : 1;
-      for (int i = 0; i < ble.state.deviceCount; ++i) {
-        if (ble.state.devices[i].address == drawnAddresses[slot]) {
-          ble.connectToDevice(i);
+int* scrollFor(UiScreen screen) {
+  if (screen == UiScreen::History && historyLoad == HistoryLoad::Ready) return &historyScroll;
+  if (screen == UiScreen::Others) return &othersScroll;
+  return nullptr;
+}
+
+int listCountFor(UiScreen screen) {
+  if (screen == UiScreen::History) {
+    if (historyLoad == HistoryLoad::Failed) return -1;
+    return historyLoad == HistoryLoad::Ready ? historyCount : 0;
+  }
+  if (screen == UiScreen::Others) {
+    buildOthers();
+    return othersCount;
+  }
+  return 0;
+}
+
+void handleTap(UiScreen screen, int x, int y) {
+  const ScanView scan = buildScanView();
+  int* scroll = scrollFor(screen);
+  int row = -1;
+  const UiAction action = uiHitTest(screen, &scan, scroll ? *scroll : 0, listCountFor(screen), x, y, &row);
+  switch (screen) {
+    case UiScreen::Scan:
+      switch (action) {
+        case UiAction::Card0: connectTo(preferredBleIndex(0)); break;
+        case UiAction::Card1: connectTo(preferredBleIndex(1)); break;
+        case UiAction::OpenOthers:
+          buildOthers();
+          if (othersCount > 0) {
+            othersScroll = 0;
+            app = AppScreen::Others;
+          }
           break;
+        case UiAction::ToggleScan:
+          connectFailed = false;
+          if (ble.state.scanning) ble.stopScan();
+          else ble.startScan();
+          break;
+        case UiAction::OpenHistory: openHistory(); break;
+        case UiAction::CancelConnect:
+          connectCanceled = true;
+          ble.cancelConnect();
+          break;
+        case UiAction::RetryConnect: {
+          connectFailed = false;
+          int index = -1;
+          for (int i = 0; i < ble.state.deviceCount; ++i) {
+            if (ble.state.devices[i].address == connectAddress) index = i;
+          }
+          if (index >= 0) connectTo(index);
+          else ble.startScan();
+          break;
+        }
+        case UiAction::Back: connectFailed = false; break;
+        default: break;
+      }
+      break;
+    case UiScreen::Others:
+      if (action == UiAction::Back) app = AppScreen::Scan;
+      else if (action == UiAction::ListRow && row >= 0 && row < othersCount) connectTo(othersIndex[row]);
+      break;
+    case UiScreen::History:
+      if (action == UiAction::Back) {
+        closeHistory();
+      } else if (action == UiAction::Retry) {
+        historyLoad = HistoryLoad::Loading;
+        historyLoadPending = true;
+      } else if (action == UiAction::ListRow && row >= 0 && row < historyCount) {
+        selectedRecord = row;
+        app = AppScreen::Detail;
+      }
+      break;
+    case UiScreen::Detail:
+    case UiScreen::Detail2:
+      if (action == UiAction::Back) app = AppScreen::History;
+      else if (action == UiAction::NextPage) app = AppScreen::Detail2;
+      else if (action == UiAction::PrevPage) app = AppScreen::Detail;
+      else if (action == UiAction::Delete) {
+        deleteReturn = app;
+        deleteFailed = false;
+        app = AppScreen::DeleteConfirm;
+      }
+      break;
+    case UiScreen::DeleteConfirm:
+      if (action == UiAction::CancelDelete) {
+        deleteFailed = false;
+        app = deleteReturn;
+      } else if (action == UiAction::ConfirmDelete) {
+        if (selectedRecord >= 0 && selectedRecord < historyCount &&
+            deleteWorkout(selectedRecord, historyRecords[selectedRecord])) {
+          Serial.println("[HISTORY] record deleted");
+          deleteFailed = false;
+          selectedRecord = -1;
+          loadHistory();
+          app = AppScreen::History;
+        } else {
+          Serial.println("[HISTORY] delete failed");
+          deleteFailed = true;
         }
       }
       break;
-    }
-    case UiAction::ToggleScan:
-      if (ble.state.scanning) {
-        ble.stopScan();
-      } else {
-        otherPage = false;
-        otherPageIndex = 0;
-        ble.startScan();
-      }
+    case UiScreen::Workout:
+      if (action == UiAction::Decrease) changeResistance(-1);
+      else if (action == UiAction::Increase) changeResistance(1);
       break;
-    case UiAction::ToggleView:
-      if (!otherPage && !otherDevicesShown) break;
-      otherPage = !otherPage;
-      otherPageIndex = 0;
+    case UiScreen::WorkoutDisconnected:
+      if (action == UiAction::EndWorkout) endWorkout();
       break;
-    case UiAction::NextPage: {
-      const int pages = uiOtherPageCount(ble.state);
-      if (pages > 1) otherPageIndex = (otherPageIndex + 1) % pages;
-      break;
-    }
-    default:
+    case UiScreen::Done:
+      if (action == UiAction::Finish) app = AppScreen::Scan;
       break;
   }
+}
+
+// Returns true when the screen should be redrawn right away.
+bool handleTouch() {
+  TouchPoint point;
+  const bool down = touch.read(point);
+  const uint32_t now = millis();
+
+  if (down && !gesture.down) {
+    gesture = Gesture{};
+    gesture.down = true;
+    gesture.startX = gesture.x = point.x;
+    gesture.startY = gesture.y = point.y;
+    gesture.startMs = now;
+    gesture.screen = currentScreen();
+    if (int* scroll = scrollFor(gesture.screen)) gesture.scrollStart = *scroll;
+    gesture.timeHold = gesture.screen == UiScreen::Workout && ble.state.connected && uiInTimeArea(point.x, point.y);
+    Serial.printf("[TOUCH] down %d,%d\n", point.x, point.y);
+    return false;
+  }
+
+  if (down && gesture.down) {
+    gesture.x = point.x;
+    gesture.y = point.y;
+    if (abs(gesture.x - gesture.startX) > kTapSlop || abs(gesture.y - gesture.startY) > kTapSlop) gesture.moved = true;
+    if (int* scroll = scrollFor(gesture.screen)) {
+      if (gesture.moved && gesture.screen == currentScreen()) {
+        const int count = listCountFor(gesture.screen);
+        *scroll = constrain(gesture.scrollStart - (gesture.y - gesture.startY), 0, uiListMaxScroll(count));
+        return true;
+      }
+    }
+    if (gesture.timeHold && !gesture.consumed) {
+      if (gesture.moved || currentScreen() != UiScreen::Workout) {
+        gesture.timeHold = false;
+        holding = false;
+        return true;
+      }
+      const uint32_t held = now - gesture.startMs;
+      if (held >= kHoldEndMs) {
+        gesture.consumed = true;
+        holding = false;
+        endWorkout();
+        return true;
+      }
+      if (held >= kHoldShowMs) {
+        holding = true;
+        holdProgress = static_cast<float>(held - kHoldShowMs) / (kHoldEndMs - kHoldShowMs);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (!down && gesture.down) {
+    gesture.down = false;
+    holding = false;
+    if (gesture.consumed) return true;
+    const uint32_t held = now - gesture.startMs;
+    if (gesture.timeHold) {
+      if (!gesture.moved && held < kHoldShowMs) togglePause();
+      return true;  // released after 1 s: the long press is cancelled and the workout continues
+    }
+    if (!gesture.moved && gesture.screen == currentScreen()) handleTap(gesture.screen, gesture.startX, gesture.startY);
+    return true;
+  }
+  return false;
 }
 
 void handleBootButton() {
@@ -383,13 +784,36 @@ void handleBootButton() {
   bootPressed = false;
   if (held >= 2000) {
     if (inWorkoutSession()) {
-      if (ble.state.connected) ble.stopWorkout();
-      leaveWorkout();
+      endWorkout();
     } else {
+      connectFailed = false;
+      resumeScanAfterHistory = false;
+      app = AppScreen::Scan;
       ble.startScan();
     }
   } else if (held >= 50) {
-    toggleWorkout();
+    togglePause();
+  }
+}
+
+void updateOverlays() {
+  const uint32_t now = millis();
+  const bool onWorkout = currentScreen() == UiScreen::Workout;
+  if (onWorkout && !hintChecked && ble.state.connected) {
+    hintChecked = true;
+    Preferences prefs;
+    if (prefs.begin("ui")) {
+      if (!prefs.getBool("hintShown", false)) {
+        hintUntilMs = now + kHintMs;
+        prefs.putBool("hintShown", true);
+      }
+      prefs.end();
+    }
+  }
+  if (batteryPercent > kLowBatteryToastPercent + 2) lowBatteryLatched = false;
+  if (onWorkout && !lowBatteryLatched && batteryPercent >= 0 && batteryPercent <= kLowBatteryToastPercent) {
+    lowBatteryLatched = true;
+    lowBatteryUntilMs = now + kLowBatteryToastMs;
   }
 }
 
@@ -411,9 +835,24 @@ void logWorkoutData() {
                          : calorie_model::estimatePowerWatt(
                                static_cast<float>(liveRpm), res, ble.state.maxResistance,
                                ble.state.machineType, ble.state.subType);
-  Serial.printf("[CSV] %lu,%ld,%d,%.1f,%.3f,%d,%d,%d\n",
+  Serial.printf("[CSV] %lu,%ld,%d,%.1f,%.3f,%d,%d,%d,%d\n",
                 static_cast<unsigned long>(now), elapsedSeconds(), liveRpm, speed,
-                max(0.0f, currentDistanceKm()), max(0, currentCaloriesKcal()), powerW, res);
+                max(0.0f, currentDistanceKm()), max(0, currentCaloriesKcal()), powerW, res, freshHeartRate(now));
+}
+
+uint32_t drawInterval() {
+  if (gesture.down || holding) return 30;
+  switch (currentScreen()) {
+    case UiScreen::Scan:
+      return (ble.state.scanning || ble.state.connecting) ? 50 : 250;
+    case UiScreen::History:
+      return historyLoad == HistoryLoad::Loading ? 50 : 500;
+    case UiScreen::Workout:
+    case UiScreen::WorkoutDisconnected:
+      return 250;
+    default:
+      return 500;
+  }
 }
 }  // namespace
 
@@ -440,18 +879,45 @@ void loop() {
   const uint32_t now = millis();
   if (ble.state.connected) observeMachineCounters(now);
   tickWorkout();
+  checkAutoEnd();
+
+  if (ble.state.connecting && !ble.state.reconnecting) {
+    connectAttempt = true;
+    if (!connectTarget.name.length() && ble.state.deviceCount > 0) {
+      connectTarget = deviceView(ble.state.devices[0]);  // auto-connect to the only device found
+      connectAddress = ble.state.devices[0].address;
+    }
+  }
+  // A connection attempt that ended without a link and without the user cancelling it.
+  if (connectAttempt && !ble.state.connecting) {
+    if (!ble.state.connected && !ble.state.reconnecting) connectFailed = !connectCanceled;
+    connectAttempt = false;
+    connectCanceled = false;
+  }
+  if (!ble.state.connecting && !connectFailed && !inWorkoutSession()) connectTarget = DeviceView{};
 
   const bool inSession = inWorkoutSession();
   if (inSession != wasInSession) {
     wasInSession = inSession;
-    otherPage = false;
-    otherPageIndex = 0;
+    holding = false;
     if (!inSession) {
-      finishWorkout();
+      // The link is gone (ended by the user or after 10 minutes of reconnecting).
+      if (hasWorkoutData()) {
+        doneView.elapsedSeconds = elapsedSeconds();
+        doneView.distanceKm = currentDistanceKm();
+        doneView.caloriesKcal = currentCaloriesKcal();
+        doneView.saved = finishWorkout();
+        app = AppScreen::Done;
+      } else {
+        finishWorkout();
+      }
       autoStartSuppressed = false;
+      wasReconnecting = false;
     } else {
       autoStartSuppressed = false;
-      Serial.println("[WORKOUT] connected; pedal or tap the resistance value to start");
+      connectFailed = false;
+      if (app != AppScreen::Done) app = AppScreen::Scan;
+      Serial.println("[WORKOUT] connected; pedal or tap the time to start");
     }
   }
 
@@ -466,12 +932,7 @@ void loop() {
     }
   }
 
-  TouchPoint point;
-  if (touch.poll(point)) {
-    Serial.printf("[TOUCH] %d,%d\n", point.x, point.y);
-    handleTouch(uiHitTest(inSession, otherPage, point.x, point.y));
-    draw();
-  }
+  const bool touched = handleTouch();
   handleBootButton();
   logWorkoutData();
 
@@ -480,8 +941,15 @@ void loop() {
     lastBatteryMs = loopNow;
     batteryPercent = power.batteryPercent();
   }
-  const uint32_t drawInterval = inSession ? 250 : (ble.state.scanning ? 50 : 250);
-  if (loopNow - lastDrawMs >= drawInterval) {
+  updateOverlays();
+
+  if (historyLoadPending && app == AppScreen::History) {
+    draw();  // show the loading state first
+    lastDrawMs = millis();
+    loadHistory();
+  }
+
+  if (touched || loopNow - lastDrawMs >= drawInterval()) {
     lastDrawMs = loopNow;
     draw();
   }

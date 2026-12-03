@@ -42,33 +42,29 @@ bool Touch::begin() {
   return true;
 }
 
-bool Touch::poll(TouchPoint& point) {
+bool Touch::read(TouchPoint& point) {
   if (!online_) return false;
   const uint32_t now = millis();
-  if (pressed_ && now - lastTouchMs_ > 150) {
-    pressed_ = false;
-  }
-
   bool shouldRead = touchIrq;
-  if (!shouldRead && now - lastPinCheckMs_ >= 20) {
+  if (!shouldRead && now - lastPinCheckMs_ >= 15) {
     lastPinCheckMs_ = now;
     if (digitalRead(board::kTouchInt) == LOW) shouldRead = true;
   }
-  if (!shouldRead) return false;
-  touchIrq = false;
-
-  int16_t x[5] = {};
-  int16_t y[5] = {};
-  const uint8_t count = touch.getPoint(x, y, touch.getSupportTouchPoint());
-  if (count == 0) {
-    pressed_ = false;
-    return false;
+  if (shouldRead) {
+    touchIrq = false;
+    int16_t x[5] = {};
+    int16_t y[5] = {};
+    const uint8_t count = touch.getPoint(x, y, touch.getSupportTouchPoint());
+    if (count > 0) {
+      last_.x = constrain(x[0], 0, board::kScreenWidth - 1);
+      last_.y = constrain(y[0], 0, board::kScreenHeight - 1);
+      lastTouchMs_ = now;
+      down_ = true;
+    } else {
+      down_ = false;
+    }
   }
-  lastTouchMs_ = now;
-  if (pressed_) return false;
-
-  pressed_ = true;
-  point.x = constrain(x[0], 0, board::kScreenWidth - 1);
-  point.y = constrain(y[0], 0, board::kScreenHeight - 1);
-  return true;
+  if (down_ && now - lastTouchMs_ > 120) down_ = false;
+  point = last_;
+  return down_;
 }
