@@ -183,10 +183,15 @@ int signalBars(int rssi) {
   return 1;
 }
 
-const char* signalText(int rssi) {
-  if (rssi >= -60) return "强";
-  if (rssi >= -75) return "中";
+const char* signalTextForLevel(int level) {
+  if (level >= 3) return "强";
+  if (level == 2) return "中";
   return "弱";
+}
+
+int effectiveSignalLevel(const DeviceView& device) {
+  if (device.signalLevel >= 1 && device.signalLevel <= 3) return device.signalLevel;
+  return signalBars(device.rssi);
 }
 
 // Text inside a CSS-like line box: vertically centred on the digits of the font.
@@ -288,10 +293,11 @@ void deviceCard(Arduino_GFX& gfx, const DeviceView& device, int slot, bool recom
   const uint16_t secondary = recommended ? kCardInk : kLightGray;
   gfx.fillRoundRect(48, y, 370, 90, 30, background);
   const int textTop = y + (90 - 70) / 2;
-  textLeft(gfx, 76, textTop, 40, fitText(device.name, kFont32, 270), kFont32, primary);
-  const String subtitle = String(device.preferred ? "椭圆机" : "蓝牙设备") + " · 信号" + signalText(device.rssi);
-  textLeft(gfx, 76, textTop + 42, 28, subtitle, recommended ? kFont24 : kFont22, secondary);
-  drawSignalBars(gfx, 364, y + 30, 30, signalBars(device.rssi), recommended ? kBlack : kLime,
+  textLeft(gfx, 76, textTop, 40, fitText(device.name, kFont32, 276), kFont32, primary);
+  const int level = effectiveSignalLevel(device);
+  const String subtitle = String(device.preferred ? "椭圆机" : "蓝牙设备") + " · 信号" + signalTextForLevel(level);
+  textLeft(gfx, 76, textTop + 42, 28, subtitle, kFont22, secondary);
+  drawSignalBars(gfx, 364, y + 30, 30, level, recommended ? kBlack : kLime,
                  recommended ? rgb(0x8F, 0xB3, 0x24) : kBarOff);
 }
 
@@ -336,12 +342,13 @@ void bigNotice(Arduino_GFX& gfx, bool slash, const String& title, const String& 
 
 void drawConnecting(Arduino_GFX& gfx, const ScanView& view) {
   screenTrack(gfx);
-  screenRing(gfx, view.spinnerDeg - 120, view.spinnerDeg - 60, 230, 224, kLime);
+  arcStroke(gfx, 233, 233, 227, view.spinnerDeg - 120, view.spinnerDeg - 60, 6, kLime);
   roundButton(gfx, 185, 76, 96, kCard);
   drawBluetoothIcon(gfx, 233 - 20, 100, 48, 2.6f, kLime);
   textCenter(gfx, 233, 190, 42, "正在连接", kFont32, kLime);
   textCenter(gfx, 233, 242, 38, fitText(view.target.name, kFont30, 300), kFont30, kWhite);
-  const String subtitle = String(view.target.preferred ? "椭圆机" : "蓝牙设备") + " · 信号" + signalText(view.target.rssi);
+  const int level = effectiveSignalLevel(view.target);
+  const String subtitle = String(view.target.preferred ? "椭圆机" : "蓝牙设备") + " · 信号" + signalTextForLevel(level);
   textCenter(gfx, 233, 284, 28, subtitle, kFont22, kLightGray);
   outlinePill(gfx, 151, 340, 164, 64, kOutline);
   textCenter(gfx, 233, 340, 64, "取消", kFont26, kWhite);
@@ -555,6 +562,9 @@ void uiDrawScan(Arduino_GFX& gfx, const ScanView& view) {
   if (view.mode == ScanMode::Empty || view.mode == ScanMode::Unavailable) {
     if (view.mode == ScanMode::Empty) {
       bigNotice(gfx, false, "未找到设备", "请确认椭圆机已开机", "并靠近屏幕");
+      if (view.deviceCount > 0) {
+        textCenter(gfx, 233, 296, 58, "其他设备 " + String(view.deviceCount) + " 个 ›", kFont22, kMidGray);
+      }
     } else {
       bigNotice(gfx, true, "蓝牙不可用", "请重新扫描", "仍不可用请重启设备");
     }
@@ -564,7 +574,7 @@ void uiDrawScan(Arduino_GFX& gfx, const ScanView& view) {
   }
 
   const bool scanning = view.mode == ScanMode::Scanning;
-  if (scanning) screenRing(gfx, view.spinnerDeg - 120, view.spinnerDeg - 60, 230, 224, kLime);
+  if (scanning) arcStroke(gfx, 233, 233, 227, view.spinnerDeg - 120, view.spinnerDeg - 60, 6, kLime);
   scanTitle(gfx, scanning ? "正在扫描" : "已停止扫描", scanning ? kLime : kLightGray);
 
   int indices[2] = {-1, -1};
@@ -587,10 +597,12 @@ void uiDrawOthers(Arduino_GFX& gfx, const OthersView& view) {
     const int y = kListTop + i * kListRowPitch - view.scroll;
     if (y + kListRowHeight < kListTop || y > kListTop + kListHeight) continue;
     const DeviceView& device = view.devices[i];
+    const int level = effectiveSignalLevel(device);
     gfx.fillRoundRect(63, y, 340, kListRowHeight, 26, kCard);
-    textLeft(gfx, 85, y + 10, 34, fitText(device.name, kFont28, 244), kFont28, kWhite);
-    textLeft(gfx, 85, y + 44, 24, String("信号") + signalText(device.rssi), kFont20, kLightGray);
-    drawSignalBars(gfx, 355, y + 26, 26, signalBars(device.rssi), kLightGray, kBarOff);
+    textLeft(gfx, 85, y + 10, 34, fitText(device.name, kFont28, 258), kFont28, kWhite);
+    const String subtitle = (device.preferred ? String("椭圆机 · 信号") : String("信号")) + signalTextForLevel(level);
+    textLeft(gfx, 85, y + 44, 24, subtitle, kFont20, kLightGray);
+    drawSignalBars(gfx, 355, y + 26, 26, level, device.preferred ? kLime : kLightGray, kBarOff);
   }
   gfx.fillRect(40, 0, 386, kListTop, kBlack);
   gfx.fillRect(40, kListTop + kListHeight, 386, 466 - kListTop - kListHeight, kBlack);
@@ -598,6 +610,15 @@ void uiDrawOthers(Arduino_GFX& gfx, const OthersView& view) {
   textCenter(gfx, 233, 40, 40, "其他设备", kFont30, kWhite);
   textCenter(gfx, 233, 82, 24, "未识别为椭圆机", kFont20, kMidGray);
   if (view.deviceCount == 0) textCenter(gfx, 233, 200, 30, "没有其他设备", kFont22, kMidGray);
+  const int maxScroll = uiListMaxScroll(view.deviceCount);
+  if (maxScroll > 0) {
+    const int track = 180;
+    const int content = kListHeight + maxScroll;
+    const int thumb = max(28, track * kListHeight / content);
+    const int thumbTop = 150 + (track - thumb) * view.scroll / maxScroll;
+    gfx.fillRoundRect(426, 150, 5, track, 2, kTrack);
+    gfx.fillRoundRect(426, thumbTop, 5, thumb, 2, kLime);
+  }
   backButton(gfx, 205, 380, 56);
 }
 
@@ -650,7 +671,7 @@ void uiDrawWorkout(Arduino_GFX& gfx, const WorkoutView& view) {
   const char* units[] = {"公里", "千卡", "瓦"};
   const int centers[] = {151, 233, 315};
   for (int i = 0; i < 3; ++i) {
-    const EmbeddedFont& font = textWidth(values[i], kFont30) <= 82 ? kFont30 : kFont22;
+    const EmbeddedFont& font = textWidth(values[i], kFont30) <= 74 ? kFont30 : kFont24;
     textCenter(gfx, centers[i], 368, 34, values[i], font, missing[i] ? kMissing : kWhite);
     textCenter(gfx, centers[i], 402, 24, units[i], kFont20, kMidGray);
   }
@@ -669,8 +690,10 @@ void uiDrawDone(Arduino_GFX& gfx, const DoneView& view) {
   textCenter(gfx, 233, 154, 28, "运动时长", kFont22, kLightGray);
   const String distance = formatDistance(view.distanceKm);
   const String calories = formatInt(view.caloriesKcal);
-  textCenter(gfx, 143, 190, 60, distance, kFont56, view.distanceKm < 0 ? kMissing : kWhite);
-  textCenter(gfx, 323, 190, 60, calories, kFont56, view.caloriesKcal < 0 ? kMissing : kWhite);
+  textCenter(gfx, 143, 190, 60, distance, textWidth(distance, kFont56) <= 164 ? kFont56 : kFont46,
+             view.distanceKm < 0 ? kMissing : kWhite);
+  textCenter(gfx, 323, 190, 60, calories, textWidth(calories, kFont56) <= 164 ? kFont56 : kFont46,
+             view.caloriesKcal < 0 ? kMissing : kWhite);
   textCenter(gfx, 143, 250, 28, "公里", kFont22, kLightGray);
   textCenter(gfx, 323, 250, 28, "千卡", kFont22, kLightGray);
   gfx.fillRect(232, 192, 2, 84, kDivider);
@@ -699,9 +722,9 @@ void historyRow(Arduino_GFX& gfx, const WorkoutRecord& record, int y, uint64_t n
   const String distance = formatDistance(record.distanceM >= 0 ? record.distanceM / 1000.0f : -1.0f);
   const String unit = "公里";
   const int unitWidth = textWidth(unit, kFont20);
-  const int baseline = baselineFor(y + 10, 30, kFont26);
+  const int baseline = baselineFor(y + 10, 30, kFont24);
   drawText(gfx, 381 - unitWidth, baseline, unit, kFont20, kLightGray);
-  drawText(gfx, 381 - unitWidth - 4 - textWidth(distance, kFont26), baseline, distance, kFont26, kWhite);
+  drawText(gfx, 381 - unitWidth - 4 - textWidth(distance, kFont24), baseline, distance, kFont24, kWhite);
   const String kcal = (record.caloriesKcal >= 0 ? String(static_cast<int>(record.caloriesKcal + 0.5f)) : String("--")) +
                       " 千卡";
   textRight(gfx, 381, y + 40, 26, kcal, kFont20, kLightGray);
@@ -736,8 +759,10 @@ void statCard(Arduino_GFX& gfx, int x, int y, const String& label, const String&
   gfx.fillRoundRect(x, y, 150, 100, 28, kCard);
   textCenter(gfx, x + 75, y + 14, 26, label, kFont22, kLightGray);
   const bool missing = value == "--";
-  const int baseline = baselineFor(y + 42, 46, kFont40);
-  valueWithUnit(gfx, x + 75, baseline, value, kFont40, missing ? kMissing : kWhite, missing ? String("") : unit,
+  const int totalW = textWidth(value, kFont40) + (missing ? 0 : 4 + textWidth(unit, kFont20));
+  const EmbeddedFont& valueFont = (!missing && totalW > 130) ? kFont34 : kFont40;
+  const int baseline = baselineFor(y + 42, 46, valueFont);
+  valueWithUnit(gfx, x + 75, baseline, value, valueFont, missing ? kMissing : kWhite, missing ? String("") : unit,
                 kFont20, kMidGray, 4);
 }
 }  // namespace
@@ -788,7 +813,7 @@ void uiDrawHistory(Arduino_GFX& gfx, const HistoryView& view) {
   const int maxScroll = uiListMaxScroll(view.count);
   if (maxScroll > 0) {
     const int track = 180;
-    const int content = view.count * kListRowPitch;
+    const int content = kListHeight + maxScroll;
     const int thumb = max(28, track * kListHeight / content);
     const int thumbTop = 150 + (track - thumb) * view.scroll / maxScroll;
     gfx.fillRoundRect(426, 150, 5, track, 2, kTrack);
@@ -813,7 +838,8 @@ void uiDrawDetail(Arduino_GFX& gfx, const DetailView& view) {
   const char* units[] = {"公里", "千卡", "平均 km/h"};
   const int centers[] = {103, 233, 363};
   for (int i = 0; i < 3; ++i) {
-    textCenter(gfx, centers[i], 200, 54, values[i], kFont46, values[i] == "--" ? kMissing : kWhite);
+    const EmbeddedFont& font = textWidth(values[i], kFont46) <= 116 ? kFont46 : kFont40;
+    textCenter(gfx, centers[i], 200, 54, values[i], font, values[i] == "--" ? kMissing : kWhite);
     textCenter(gfx, centers[i], 254, 28, units[i], kFont22, kLightGray);
   }
   gfx.fillRect(167, 202, 2, 78, kDivider);
@@ -845,7 +871,8 @@ void uiDrawDeleteConfirm(Arduino_GFX& gfx, const DetailView& view) {
   detailDate(gfx, r, view.nowUtcMs, 233, 154, 24, kFont20);
   const String summary = uiFormatDuration(r.seconds) + " · " +
                          formatDistance(r.distanceM >= 0 ? r.distanceM / 1000.0f : -1.0f) + " 公里";
-  textCenter(gfx, 233, 178, 36, fitText(summary, kFont28, 276), kFont28, kWhite);
+  const EmbeddedFont& summaryFont = textWidth(summary, kFont28) <= 276 ? kFont28 : kFont24;
+  textCenter(gfx, 233, 178, 36, fitText(summary, summaryFont, 276), summaryFont, kWhite);
   if (view.deleteFailed) {
     toast(gfx, 133, 240, 200, 48, "删除失败", kRedBg, kRed, kRedText);
   } else {
@@ -888,15 +915,17 @@ UiAction uiHitTest(UiScreen screen, const ScanView* scan, int scroll, int listCo
         return inRect(x, y, 141, 330, 184, 84) ? UiAction::CancelConnect : UiAction::None;
       }
       if (scan->mode == ScanMode::ConnectFail) {
-        if (inRect(x, y, 104, 320, 180, 84)) return UiAction::RetryConnect;
-        if (inCircle(x, y, 288, 330, 64, 10)) return UiAction::Back;
+        if (inRect(x, y, 104, 320, 179, 84)) return UiAction::RetryConnect;
+        if (inCircle(x, y, 288, 330, 64, 5)) return UiAction::Back;
         return UiAction::None;
       }
-      if (inCircle(x, y, 288, 362, 64, 8)) return UiAction::OpenHistory;
-      if (inRect(x, y, 104, 352, 180, 84)) return UiAction::ToggleScan;
+      if (inCircle(x, y, 288, 362, 64, 5)) return UiAction::OpenHistory;
+      if (inRect(x, y, 104, 354, 179, 82)) return UiAction::ToggleScan;
       if (scan->mode == ScanMode::Scanning || scan->mode == ScanMode::Stopped) {
         if (inRect(x, y, 48, 100, 370, 90)) return UiAction::Card0;
         if (inRect(x, y, 48, 200, 370, 90)) return UiAction::Card1;
+        if (inRect(x, y, 103, 296, 260, 58)) return UiAction::OpenOthers;
+      } else if (scan->mode == ScanMode::Empty && scan->deviceCount > 0) {
         if (inRect(x, y, 103, 296, 260, 58)) return UiAction::OpenOthers;
       }
       return UiAction::None;
@@ -904,8 +933,8 @@ UiAction uiHitTest(UiScreen screen, const ScanView* scan, int scroll, int listCo
     case UiScreen::Others:
     case UiScreen::History: {
       if (screen == UiScreen::History && listCount < 0) {  // read failed
-        if (inRect(x, y, 104, 314, 180, 80)) return UiAction::Retry;
-        if (inCircle(x, y, 288, 322, 64, 10)) return UiAction::Back;
+        if (inRect(x, y, 104, 314, 179, 80)) return UiAction::Retry;
+        if (inCircle(x, y, 288, 322, 64, 5)) return UiAction::Back;
         return UiAction::None;
       }
       if (inCircle(x, y, 205, 380, 56, 12)) return UiAction::Back;

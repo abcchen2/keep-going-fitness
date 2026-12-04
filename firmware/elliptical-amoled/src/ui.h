@@ -10,6 +10,7 @@
 struct DeviceView {
   String name;
   int rssi = -127;
+  uint8_t signalLevel = 0;  // 0 = derive from rssi; 1..3 = smoothed level with hysteresis
   bool preferred = false;
 };
 

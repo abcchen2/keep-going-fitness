@@ -64,7 +64,7 @@ bool Touch::read(TouchPoint& point) {
       down_ = false;
     }
   }
-  if (down_ && now - lastTouchMs_ > 120) down_ = false;
+  if (down_ && now - lastTouchMs_ > 160) down_ = false;
   point = last_;
   return down_;
 }

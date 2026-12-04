@@ -102,6 +102,11 @@ void Ble::begin() {
   NimBLEDevice::setMTU(128);
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEScan* scan = NimBLEDevice::getScan();
+  if (!scan) {
+    state.status = "蓝牙不可用";
+    Serial.println("[BLE] NimBLE scan unavailable");
+    return;
+  }
   scan->setScanCallbacks(new ScanCallbacks());
   scan->setActiveScan(true);
   scan->setInterval(100);
@@ -110,19 +115,32 @@ void Ble::begin() {
 }
 
 void Ble::startScan() {
+  if (userDisconnect_ && disconnectRequestedAtMs_) {
+    rescanOnDisconnect_ = true;
+    return;
+  }
   if (state.scanning || state.connected || state.connecting || state.reconnecting) return;
   pendingConnectIndex_ = -1;
   NimBLEScan* scan = NimBLEDevice::getScan();
+  if (!scan) {
+    state.scanning = false;
+    state.scanFinished = true;
+    state.status = "蓝牙不可用";
+    setError("无法启动扫描");
+    return;
+  }
   scan->stop();
   scan->clearResults();
   scanGeneration_ = scanGeneration_ + 1;
   state.deviceCount = 0;
   state.scanFinished = false;
+  state.scanStoppedByUser = false;
   state.scanning = true;
   scanEnded_ = false;
   scanIncomplete_ = false;
   state.status = "正在扫描";
   state.lastError = "";
+  state.lastErrorIsResistance = false;
   state.latest = ftms::Sample{};
   scanStartedMs_ = millis();
   if (!scan->start(kScanDurationMs, false)) {
@@ -137,6 +155,7 @@ void Ble::startScan() {
 
 void Ble::stopScan() {
   if (!state.scanning) return;
+  state.scanStoppedByUser = true;
   NimBLEDevice::getScan()->stop();
   finishScan(false);
   state.status = "扫描停止";
@@ -158,7 +177,7 @@ void Ble::finishScan(bool allowAutoConnect) {
   }
 
   Serial.printf("[BLE] scan finished: %d devices, %d candidates\n", state.deviceCount, preferredCount);
-  if (allowAutoConnect && state.deviceCount == 1) {
+  if (allowAutoConnect && state.deviceCount == 1 && state.devices[0].preferred) {
     state.status = "唯一设备，正在连接";
     connectToDevice(0);
   } else if (state.deviceCount == 0) {
@@ -225,7 +244,7 @@ void Ble::loop() {
     finishScan(false);
     return;
   }
-  if (v1DelayedFfe4_ && v1DelayedSubscribeAtMs_ && now >= v1DelayedSubscribeAtMs_) {
+  if (v1DelayedFfe4_ && v1DelayedSubscribeAtMs_ && static_cast<int32_t>(now - v1DelayedSubscribeAtMs_) >= 0) {
     subscribe(v1DelayedFfe4_);
     v1DelayedFfe4_ = nullptr;
     v1DelayedSubscribeAtMs_ = 0;
@@ -234,12 +253,23 @@ void Ble::loop() {
     htLastHeartbeatMs_ = now;
     writeHuanTongResistance();
   }
-  if (state.connected && state.reportedResistance >= 0 &&
-      (!state.resistanceCommandAtMs || now - state.resistanceCommandAtMs >= 1800)) {
-    state.targetResistance = constrain(state.reportedResistance, state.minResistance, state.maxResistance);
+  if (state.connected && state.reportedResistance >= 0) {
+    const int reported = constrain(state.reportedResistance, state.minResistance, state.maxResistance);
+    if (state.resistanceCommandAtMs) {
+      if (reported == state.targetResistance) {
+        state.resistanceCommandAtMs = 0;
+      } else if (now - state.resistanceCommandAtMs >= 2500) {
+        state.targetResistance = reported;
+        state.resistanceCommandAtMs = 0;
+        setError("调档无响应", true);
+      }
+    } else {
+      state.targetResistance = reported;
+    }
   }
   if (state.lastError.length() && static_cast<int32_t>(now - errorClearAtMs_) >= 0) {
     state.lastError = "";
+    state.lastErrorIsResistance = false;
   }
 }
 
@@ -296,7 +326,9 @@ void Ble::processScanEvent(const BleScanEvent& event) {
   }
   target.address = address;
   target.bleAddress = event.bleAddress;
-  target.rssi = event.rssi;
+  target.rssiFilter.add(event.rssi, millis());
+  target.rssi = target.rssiFilter.smoothedRssi;
+  target.signalLevel = target.rssiFilter.level;
   target.hasFtms = target.hasFtms || event.hasFtms;
   target.mbPriority = target.mbPriority || mbPriority || hasMbInName(target.name);
   target.preferred = target.preferred || preferred || hasPreferredName(target.name);
@@ -371,7 +403,7 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
     return false;
   }
   activeConnectionId_ = ++nextConnectionId_;
-  client_->setClientCallbacks(new ClientCallbacks(activeConnectionId_));
+  client_->setClientCallbacks(new ClientCallbacks(activeConnectionId_), true);
   client_->setConnectionParams(12, 24, 0, 200);
   if (!client_->connect(address)) {
     NimBLEClient* failed = client_;
@@ -505,19 +537,21 @@ bool Ble::failConnection(const String& reason) {
   return false;
 }
 
-void Ble::disconnect() {
+void Ble::disconnect(bool autoRescan) {
+  rescanOnDisconnect_ = autoRescan;
   userDisconnect_ = true;
   restoreResistanceOnConnect_ = false;
   reconnectAttempts_ = 0;
-  if (state.reconnecting && !client_) {
-    state.reconnecting = false;
-    state.connecting = false;
+  state.connected = false;
+  state.connecting = false;
+  state.reconnecting = false;
+  if (!client_) {
+    userDisconnect_ = false;
+    rescanOnDisconnect_ = false;
     state.status = "已断开";
-    startScan();
+    if (autoRescan) startScan();
     return;
   }
-  state.reconnecting = false;
-  if (!client_) return;
   state.status = "已断开";
   disconnectRequestedAtMs_ = millis();
   if (!client_->disconnect()) {
@@ -578,9 +612,11 @@ void Ble::processDisconnect(NimBLEClient* client, uint32_t connectionId) {
 
   if (userDisconnect_) {
     userDisconnect_ = false;
+    const bool rescan = rescanOnDisconnect_;
+    rescanOnDisconnect_ = false;
     state.reconnecting = false;
     state.status = "已断开";
-    startScan();
+    if (rescan) startScan();
     return;
   }
 
@@ -806,11 +842,11 @@ void Ble::applyRange(int minimum, int maximum) {
   state.targetResistance = constrain(state.targetResistance, minimum, maximum);
 }
 
-bool Ble::writeV2(const uint8_t* data, size_t length) {
+bool Ble::writeV2(const uint8_t* data, size_t length, bool isResistance) {
   if (!v2Unlocked_ && v2Unlock_) {
     const uint8_t unlock[] = {0x11, 0x82, 0x07};
     if (!write(v2Unlock_, unlock, sizeof(unlock))) {
-      setError("解锁失败");
+      setError("解锁失败", isResistance);
       return false;
     }
     v2Unlocked_ = true;
@@ -839,7 +875,7 @@ bool Ble::writeHuanTongResistance() {
 bool Ble::setResistance(int level) {
   if (!state.connected) return false;
   if (!state.canSetResistance) {
-    setError("机器不可远程调档");
+    setError("机器不可远程调档", true);
     return false;
   }
 
@@ -858,7 +894,7 @@ bool Ble::setResistance(int level) {
     case ProtocolKind::V2: {
       const uint8_t digits = clamped >= 10 ? 2 : 1;
       const uint8_t command[] = {0x02, digits, static_cast<uint8_t>(clamped)};
-      sent = writeV2(command, sizeof(command));
+      sent = writeV2(command, sizeof(command), true);
       break;
     }
     case ProtocolKind::V1: {
@@ -881,9 +917,10 @@ bool Ble::setResistance(int level) {
   if (!sent) {
     state.targetResistance = previousTargetResistance_;
     state.resistanceCommandAtMs = 0;
-    setError("调档写入失败");
+    setError("调档写入失败", true);
   } else {
     state.lastError = "";
+    state.lastErrorIsResistance = false;
   }
   return sent;
 }
@@ -931,9 +968,10 @@ void Ble::showError(const String& error) {
   setError(error);
 }
 
-void Ble::setError(const String& error) {
+void Ble::setError(const String& error, bool isResistance) {
   state.lastError = error;
-  errorClearAtMs_ = millis() + 3500;
+  state.lastErrorIsResistance = isResistance;
+  errorClearAtMs_ = millis() + 3000;
   Serial.printf("[BLE] %s\n", error.c_str());
 }
 
@@ -947,9 +985,12 @@ void Ble::mergeSample(const ftms::Sample& sample) {
   if (sample.distanceKm >= 0) state.latest.distanceKm = sample.distanceKm;
   if (sample.caloriesKcal >= 0) state.latest.caloriesKcal = sample.caloriesKcal;
   if (sample.powerWatt >= 0) state.latest.powerWatt = sample.powerWatt;
-  if (sample.heartRateBpm >= 0) {
+  if (sample.heartRateBpm >= 30) {
     state.latest.heartRateBpm = sample.heartRateBpm;
     state.heartRateUpdatedAtMs = now;
+  } else if (sample.heartRateBpm == 0) {
+    state.latest.heartRateBpm = -1;
+    state.heartRateUpdatedAtMs = 0;
   }
   if (sample.resistanceLevel >= 0) state.latest.resistanceLevel = sample.resistanceLevel;
   if (sample.strides >= 0) state.latest.strides = sample.strides;
@@ -978,6 +1019,7 @@ void Ble::handleFtmsControl(const uint8_t* data, size_t length) {
   if (result == 0x01) {
     if (operation == ftms::kOpSetResistance) {
       state.lastError = "";
+      state.lastErrorIsResistance = false;
     }
     return;
   }
@@ -985,9 +1027,9 @@ void Ble::handleFtmsControl(const uint8_t* data, size_t length) {
   if (operation == ftms::kOpSetResistance) {
     state.targetResistance = previousTargetResistance_;
     state.resistanceCommandAtMs = 0;
-    setError("调档被拒绝");
+    setError("调档被拒绝", true);
   } else {
-    setError("控制指令被拒绝");
+    setError("控制指令被拒绝", false);
   }
 }
 

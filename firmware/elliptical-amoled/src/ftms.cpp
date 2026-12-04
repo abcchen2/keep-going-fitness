@@ -195,7 +195,7 @@ bool parseCrossTrainerData(const uint8_t* data, size_t len, long localElapsedSec
   }
   if (flags & 0x000800) {
     if (!r.u8(u8v)) return false;
-    if (u8v != 0xFF && u8v >= 30 && u8v <= 250) out.heartRateBpm = u8v;
+    out.heartRateBpm = (u8v != 0xFF && u8v >= 30 && u8v <= 250) ? u8v : 0;
   }
   if (flags & 0x001000) {
     if (!r.u8(u8v)) return false;  // MET，跳过
@@ -267,7 +267,7 @@ bool parseIndoorBikeData(const uint8_t* data, size_t len, long localElapsedSec, 
   }
   if (flags & 0x0200) {
     if (!r.u8(u8v)) return false;
-    if (u8v != 0xFF && u8v >= 30 && u8v <= 250) out.heartRateBpm = u8v;
+    out.heartRateBpm = (u8v != 0xFF && u8v >= 30 && u8v <= 250) ? u8v : 0;
   }
   if (flags & 0x0400) {
     if (!r.u8(u8v)) return false;

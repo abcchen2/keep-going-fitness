@@ -4,7 +4,10 @@
 //   mkdir -p preview && /tmp/ui_preview preview
 //   python tools/preview/contact_sheet.py preview/workout.png preview workout workout_paused ...
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include "ui.h"
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "CHECK failed at line %d\n", __LINE__); return 1; } } while (0)
 uint32_t g_millis = 0;
 static Arduino_GFX g;
 static const char* g_dir = "preview";
@@ -20,10 +23,14 @@ static DeviceView dev(const char* n, int rssi, bool p) { DeviceView d; d.name = 
 static WorkoutRecord rec(uint64_t t, uint32_t sec, float m, float kcal, float rpm, float res, int hr, int hrMax) {
   WorkoutRecord r; r.startedAtMs = t; r.seconds = sec; r.distanceM = m; r.caloriesKcal = kcal; r.avgRpm = rpm; r.avgResistance = res; r.avgHeartRate = hr; r.maxHeartRate = hrMax; return r; }
 int main(int argc, char** argv) {
-  if (argc > 1) g_dir = argv[1];
+  bool stress = false;
+  for (int i = 1; i < argc; ++i) {
+    if (strcmp(argv[i], "--stress") == 0) stress = true;
+    else g_dir = argv[i];
+  }
   
   const uint64_t now = 1796294400000ULL;  // 2026-12-03 18:40 Beijing time
-  ScanView s; s.spinnerDeg = 270;
+  ScanView s; s.spinnerDeg = 0;
   s.devices[0] = dev("Mobee-Elliptical", -58, true); s.devices[1] = dev("Mobee-XXXX", -67, true);
   s.devices[2] = dev("Mi Band 8", -80, false); s.devices[3] = dev("HR-Strap-3F2A", -70, false); s.devices[4] = dev("Living Room Speaker Pro Max", -82, false);
   s.deviceCount = 5;
@@ -68,5 +75,73 @@ int main(int argc, char** argv) {
   DetailView dv3 = dv; dv3.record = list[2]; uiDrawDetail(g, dv3); save("detail_long");
   uiDrawDeleteConfirm(g, dv); save("delete");
   dv.deleteFailed = true; uiDrawDeleteConfirm(g, dv); save("delete_fail");
+
+  if (stress) {
+    ScanView es = s;
+    es.mode = ScanMode::Empty;
+    es.devices[0] = s.devices[2]; es.devices[1] = s.devices[3]; es.devices[2] = s.devices[4];
+    es.deviceCount = 3;
+    uiDrawScan(g, es); save("stress_scan_empty_others");
+
+    OthersView ov;
+    ov.devices[0] = dev("Mobee-Spare-Elliptical", -70, true);
+    ov.devices[1] = dev("Mi Band 8", -80, false);
+    ov.devices[2] = dev("Living Room Speaker Pro Max", -82, false);
+    ov.devices[3] = dev("HR-Strap-3F2A", -65, false);
+    ov.deviceCount = 4;
+    uiDrawOthers(g, ov); save("stress_others");
+
+    WorkoutView sw = w;
+    sw.batteryPercent = 100;
+    sw.elapsedSeconds = 7199;  // 1:59:59
+    sw.resistance = 40;
+    sw.maxResistance = 40;
+    sw.heartRate = 188;
+    sw.distanceKm = 99.99f;
+    sw.caloriesKcal = 999;
+    sw.powerWatt = 1280;
+    uiDrawWorkout(g, sw); save("stress_workout");
+
+    WorkoutRecord sr = rec(now - 2 * 86400000ULL, 7199, 99990.0f, 999.0f, 98.0f, 32.0f, 188, 198);
+    DetailView sdv; sdv.record = sr; sdv.nowUtcMs = now;
+    uiDrawDetail(g, sdv); save("stress_detail");
+    uiDrawDetail2(g, sdv); save("stress_detail2");
+    uiDrawDeleteConfirm(g, sdv); save("stress_delete");
+  }
+
+  // Hit-test & formatting assertions
+  CHECK(uiFormatDuration(0) == "00:00");
+  CHECK(uiFormatDuration(1476) == "24:36");
+  CHECK(uiFormatDuration(3930) == "1:05:30");
+  CHECK(uiFormatDuration(7199) == "1:59:59");
+  bool isToday = false;
+  CHECK(uiFormatRecordDate(0, now, &isToday) == "时间未知" && !isToday);
+  CHECK(uiFormatRecordDate(now - 60000ULL, now, &isToday) == "今天 18:39" && isToday);
+  CHECK(uiFormatRecordDate(now - 86400000ULL, now, &isToday) == "昨天 18:40" && !isToday);
+  CHECK(uiListMaxScroll(3) == 0);
+  CHECK(uiListMaxScroll(4) == 86);
+
+  s.mode = ScanMode::Scanning;
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 196, 394, nullptr) == UiAction::ToggleScan);
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 282, 394, nullptr) == UiAction::ToggleScan);
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 284, 394, nullptr) == UiAction::OpenHistory);
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 320, 394, nullptr) == UiAction::OpenHistory);
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 233, 320, nullptr) == UiAction::OpenOthers);
+  s.mode = ScanMode::Empty;
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 233, 320, nullptr) == UiAction::OpenOthers);
+  s.mode = ScanMode::ConnectFail;
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 282, 362, nullptr) == UiAction::RetryConnect);
+  CHECK(uiHitTest(UiScreen::Scan, &s, 0, 0, 284, 362, nullptr) == UiAction::Back);
+  CHECK(uiHitTest(UiScreen::History, nullptr, 0, -1, 282, 354, nullptr) == UiAction::Retry);
+  CHECK(uiHitTest(UiScreen::History, nullptr, 0, -1, 284, 354, nullptr) == UiAction::Back);
+
+  int row = -1;
+  CHECK(uiHitTest(UiScreen::History, nullptr, 0, 6, 200, kListTop + 10, &row) == UiAction::ListRow && row == 0);
+  CHECK(uiHitTest(UiScreen::Detail, nullptr, 0, 0, 161, 380, nullptr) == UiAction::Back);
+  CHECK(uiHitTest(UiScreen::Detail, nullptr, 0, 0, 233, 380, nullptr) == UiAction::NextPage);
+  CHECK(uiHitTest(UiScreen::Detail2, nullptr, 0, 0, 233, 380, nullptr) == UiAction::PrevPage);
+  CHECK(uiHitTest(UiScreen::Detail, nullptr, 0, 0, 305, 380, nullptr) == UiAction::Delete);
+  CHECK(uiHitTest(UiScreen::DeleteConfirm, nullptr, 0, 0, 157, 354, nullptr) == UiAction::CancelDelete);
+  CHECK(uiHitTest(UiScreen::DeleteConfirm, nullptr, 0, 0, 309, 354, nullptr) == UiAction::ConfirmDelete);
   return 0;
 }

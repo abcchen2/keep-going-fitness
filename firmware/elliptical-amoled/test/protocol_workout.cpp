@@ -3,6 +3,7 @@
 #include "../src/calorie_model.h"
 #include "../src/ftms.h"
 #include "../src/session_counter.h"
+#include "../src/signal_strength.h"
 
 // Return the failing line so the same cases run on desktop without Arduino.
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
@@ -41,6 +42,37 @@ int main() {
   CHECK(sample.rpm == 62);
   CHECK(sample.resistanceLevel == 10);
   CHECK(sample.powerWatt == 95);
+  CHECK(sample.heartRateBpm == -1);  // HR flag absent
+
+  // Cross-trainer packet with HR flag set: 0 or 0xFF explicitly clears HR (0), distinct from absent (-1).
+  const uint8_t hrZeroPacket[] = {0x01, 0x08, 0};
+  CHECK(ftms::parseCrossTrainerData(hrZeroPacket, sizeof(hrZeroPacket), 0, sample));
+  CHECK(sample.heartRateBpm == 0);
+  const uint8_t hrMissingPacket[] = {0x01, 0x08, 0xFF};
+  CHECK(ftms::parseCrossTrainerData(hrMissingPacket, sizeof(hrMissingPacket), 0, sample));
+  CHECK(sample.heartRateBpm == 0);
+  const uint8_t hrValidPacket[] = {0x01, 0x08, 128};
+  CHECK(ftms::parseCrossTrainerData(hrValidPacket, sizeof(hrValidPacket), 0, sample));
+  CHECK(sample.heartRateBpm == 128);
+
+  // RSSI 2-second smoothing and 3 dBm hysteresis around -60 / -75 dBm.
+  RssiFilter rssi;
+  rssi.add(-58, 100);
+  CHECK(rssi.smoothedRssi == -58 && rssi.level == 3);
+  rssi.add(-64, 500);  // average = -61: within 3 dBm hysteresis -> stays 3 (强)
+  CHECK(rssi.smoothedRssi == -61 && rssi.level == 3);
+  rssi.add(-68, 900);  // average = -63: crosses -63 -> drops to 2 (中)
+  CHECK(rssi.smoothedRssi == -63 && rssi.level == 2);
+  rssi.add(-58, 1300);  // average = -62: within hysteresis -> stays 2
+  CHECK(rssi.level == 2);
+  rssi.add(-54, 3500);  // previous samples expired (>2s) -> average = -54 -> rises to 3
+  CHECK(rssi.smoothedRssi == -54 && rssi.level == 3);
+  rssi.add(-77, 6000);  // previous expired -> -77 (<= -78 not reached? wait: -77 > -78, drops to 2)
+  CHECK(rssi.level == 2);
+  rssi.add(-78, 6200);  // average = -78 -> drops to 1 (弱)
+  CHECK(rssi.smoothedRssi == -78 && rssi.level == 1);
+  rssi.add(-74, 8500);  // previous expired -> -74 >= -75 -> rises to 2 (中)
+  CHECK(rssi.level == 2);
 
   SessionCounter calories;
   calories.observe(-1, false, 0.5f, 0);

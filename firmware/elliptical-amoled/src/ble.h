@@ -6,6 +6,7 @@
 #include <freertos/queue.h>
 
 #include "ftms.h"
+#include "signal_strength.h"
 
 enum class ProtocolKind : uint8_t { None, Ftms, V2, V1, HuanTong };
 
@@ -14,6 +15,8 @@ struct ScannedDevice {
   String address;
   NimBLEAddress bleAddress;
   int rssi = -127;
+  RssiFilter rssiFilter;
+  uint8_t signalLevel = 0;
   bool hasFtms = false;
   bool preferred = false;
   bool mbPriority = false;
@@ -33,11 +36,13 @@ struct BleScanEvent {
 struct BleState {
   bool scanning = false;
   bool scanFinished = false;
+  bool scanStoppedByUser = false;
   bool connecting = false;
   bool connected = false;
   bool reconnecting = false;
   String status = "未连接";
   String lastError;
+  bool lastErrorIsResistance = false;
   String deviceName;
   ProtocolKind protocol = ProtocolKind::None;
   int machineType = 11;
@@ -67,7 +72,7 @@ class Ble {
   void stopScan();
   void loop();
   bool connectToDevice(int index);
-  void disconnect();
+  void disconnect(bool autoRescan = false);
   void cancelConnect();
   bool setResistance(int level);
   bool startWorkout();
@@ -93,13 +98,13 @@ class Ble {
   BLERemoteCharacteristic* characteristic(const uint16_t* services, size_t count, uint16_t id);
   bool subscribe(BLERemoteCharacteristic* characteristic);
   bool write(BLERemoteCharacteristic* characteristic, const uint8_t* data, size_t length);
-  bool writeV2(const uint8_t* data, size_t length);
+  bool writeV2(const uint8_t* data, size_t length, bool isResistance = false);
   bool writeFtms(const uint8_t* data, size_t length);
   bool writeHuanTongResistance();
   void finishScan(bool allowAutoConnect);
   void processScanEvent(const BleScanEvent& event);
   void processDisconnect(NimBLEClient* client, uint32_t connectionId);
-  void setError(const String& error);
+  void setError(const String& error, bool isResistance = false);
   void applyRange(int minimum, int maximum);
   void mergeSample(const ftms::Sample& sample);
   void handleNotify(uint16_t uuid, const uint8_t* data, size_t length);
@@ -131,6 +136,7 @@ class Ble {
   uint32_t reconnectAtMs_ = 0;
   int reconnectAttempts_ = 0;
   bool userDisconnect_ = false;
+  bool rescanOnDisconnect_ = false;
   bool restoreResistanceOnConnect_ = false;
   int savedTargetResistance_ = 8;
   NimBLEAddress lastConnectedAddress_;
