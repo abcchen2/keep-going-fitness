@@ -799,10 +799,13 @@ void uiDrawHistory(Arduino_GFX& gfx, const HistoryView& view) {
     return;
   }
 
-  for (int i = 0; i < view.count; ++i) {
+  const int firstVisible = max(0, view.scroll / kListRowPitch);
+  for (int i = firstVisible; i < view.count; ++i) {
     const int y = kListTop + i * kListRowPitch - view.scroll;
-    if (y + kListRowHeight < kListTop || y > kListTop + kListHeight) continue;
-    historyRow(gfx, view.records[i], y, view.nowUtcMs);
+    if (y > kListTop + kListHeight) break;
+    if (y + kListRowHeight < kListTop) continue;
+    const int slot = i - view.first;
+    if (slot >= 0 && slot < view.loaded) historyRow(gfx, view.records[slot], y, view.nowUtcMs);
   }
   gfx.fillRect(40, 0, 386, kListTop, kBlack);
   gfx.fillRect(40, kListTop + kListHeight, 386, 466 - kListTop - kListHeight, kBlack);

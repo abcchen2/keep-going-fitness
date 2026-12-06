@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
     rec(now - 4 * 86400000ULL, 3168, 8100, 268, 61, 8, 125, 150),
     rec(now - 6 * 86400000ULL, 1100, 2690, 92, 58, 6, 0, 0),
     rec(0, 900, 2100, 70, 55, 5, 0, 0)};
-  HistoryView hv; hv.load = HistoryLoad::Ready; hv.records = list; hv.count = 6; hv.nowUtcMs = now; uiDrawHistory(g, hv); save("history");
+  HistoryView hv; hv.load = HistoryLoad::Ready; hv.records = list; hv.loaded = 6; hv.count = 6; hv.nowUtcMs = now; uiDrawHistory(g, hv); save("history");
   hv.scroll = 140; uiDrawHistory(g, hv); save("history_scrolled");
   hv.count = 0; uiDrawHistory(g, hv); save("history_empty");
   hv.load = HistoryLoad::Loading; hv.spinnerDeg = 90; uiDrawHistory(g, hv); save("history_loading");

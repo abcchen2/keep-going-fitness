@@ -1,0 +1,16 @@
+#pragma once
+
+#include <stdint.h>
+
+struct WorkoutRecord {
+  uint64_t startedAtMs = 0;  // UTC epoch milliseconds; 0 means unknown.
+  uint32_t seconds = 0;      // Active workout seconds (pauses excluded).
+  float distanceM = -1;      // Distance in meters (< 0 means missing).
+  float caloriesKcal = -1;   // Calories in kcal (< 0 means missing).
+  float avgRpm = -1;         // Average cadence in rpm (< 0 means missing).
+  float avgResistance = -1;  // Average resistance level (< 0 means missing).
+  int16_t avgHeartRate = -1; // Average heart rate in bpm (<= 0 means missing).
+  int16_t maxHeartRate = -1; // Max heart rate in bpm (<= 0 means missing).
+};
+// Same layout in NVS (sessions3) and in the LittleFS record file.
+static_assert(sizeof(WorkoutRecord) == 32, "on-flash record layout");

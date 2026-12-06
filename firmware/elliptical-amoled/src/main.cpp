@@ -48,13 +48,18 @@ int othersCount = 0;
 int othersScroll = 0;
 
 // History
-WorkoutRecord historyRecords[kWorkoutHistoryCapacity];
+// The list keeps only a window of records in RAM; it follows the scroll position.
+constexpr int kHistoryWindow = 16;
+WorkoutRecord historyWindow[kHistoryWindow];
+int historyWindowFirst = 0;
+int historyWindowLoaded = 0;
 int historyCount = 0;
 HistoryLoad historyLoad = HistoryLoad::Loading;
 bool historyLoadPending = false;
 bool resumeScanAfterHistory = false;
 int historyScroll = 0;
-int selectedRecord = -1;
+int selectedRecord = -1;  // newest-first index of the record shown in the detail pages
+WorkoutRecord selectedRecordData;
 bool deleteFailed = false;
 
 // Workout
@@ -381,10 +386,51 @@ void openHistory() {
   app = AppScreen::History;
 }
 
+// Makes sure the rows on screen are in the record window; reloads it around them if not.
+bool ensureHistoryWindow() {
+  const int firstVisible = max(0, historyScroll / kListRowPitch);
+  const int lastVisible = min(historyCount - 1, (historyScroll + kListHeight) / kListRowPitch);
+  if (historyCount == 0 ||
+      (firstVisible >= historyWindowFirst && lastVisible < historyWindowFirst + historyWindowLoaded)) {
+    return true;
+  }
+  // Leave a few rows above the visible ones so a small scroll back up needs no read.
+  const int first = max(0, min(firstVisible - 4, historyCount - kHistoryWindow));
+  int got = 0;
+  if (!loadWorkouts(first, historyWindow, kHistoryWindow, got)) {
+    historyWindowLoaded = 0;
+    return false;
+  }
+  historyWindowFirst = first;
+  historyWindowLoaded = got;
+  return true;
+}
+
 void loadHistory() {
   historyLoadPending = false;
-  historyLoad = loadWorkouts(historyRecords, historyCount) ? HistoryLoad::Ready : HistoryLoad::Failed;
+  historyWindowLoaded = 0;
+  historyCount = workoutCount();
+  if (historyCount < 0) {
+    historyCount = 0;
+    historyLoad = HistoryLoad::Failed;
+    return;
+  }
   historyScroll = constrain(historyScroll, 0, uiListMaxScroll(historyCount));
+  historyLoad = ensureHistoryWindow() ? HistoryLoad::Ready : HistoryLoad::Failed;
+}
+
+// Copies list row `row` into selectedRecordData (from the window, or read on its own).
+bool selectHistoryRecord(int row) {
+  if (row < 0 || row >= historyCount) return false;
+  const int slot = row - historyWindowFirst;
+  if (slot >= 0 && slot < historyWindowLoaded) {
+    selectedRecordData = historyWindow[slot];
+  } else {
+    int got = 0;
+    if (!loadWorkouts(row, &selectedRecordData, 1, got) || got != 1) return false;
+  }
+  selectedRecord = row;
+  return true;
 }
 
 void closeHistory() {
@@ -516,7 +562,7 @@ WorkoutView buildWorkoutView() {
 
 DetailView buildDetailView() {
   DetailView view;
-  if (selectedRecord >= 0 && selectedRecord < historyCount) view.record = historyRecords[selectedRecord];
+  if (selectedRecord >= 0 && selectedRecord < historyCount) view.record = selectedRecordData;
   view.nowUtcMs = workoutUtcMillis();
   view.deleteFailed = deleteFailed;
   return view;
@@ -556,9 +602,12 @@ void draw() {
       break;
     }
     case UiScreen::History: {
+      if (historyLoad == HistoryLoad::Ready && !ensureHistoryWindow()) historyLoad = HistoryLoad::Failed;
       HistoryView view;
       view.load = historyLoad;
-      view.records = historyRecords;
+      view.records = historyWindow;
+      view.first = historyWindowFirst;
+      view.loaded = historyWindowLoaded;
       view.count = historyCount;
       view.scroll = historyScroll;
       view.nowUtcMs = workoutUtcMillis();
@@ -669,8 +718,7 @@ void handleTap(UiScreen screen, int x, int y) {
       } else if (action == UiAction::Retry) {
         historyLoad = HistoryLoad::Loading;
         historyLoadPending = true;
-      } else if (action == UiAction::ListRow && row >= 0 && row < historyCount) {
-        selectedRecord = row;
+      } else if (action == UiAction::ListRow && selectHistoryRecord(row)) {
         app = AppScreen::Detail;
       }
       break;
@@ -691,7 +739,7 @@ void handleTap(UiScreen screen, int x, int y) {
         app = deleteReturn;
       } else if (action == UiAction::ConfirmDelete) {
         if (selectedRecord >= 0 && selectedRecord < historyCount &&
-            deleteWorkout(selectedRecord, historyRecords[selectedRecord])) {
+            deleteWorkout(selectedRecord, selectedRecordData)) {
           Serial.println("[HISTORY] record deleted");
           deleteFailed = false;
           selectedRecord = -1;
@@ -910,6 +958,8 @@ void setup() {
   displayReady = display.begin();
   touch.begin();
   pinMode(board::kBootButton, INPUT_PULLUP);
+  // Mounts the history partition (formats it on the very first boot) and moves old NVS records.
+  historyBegin();
   ble.begin();
   ble.startScan();
   draw();

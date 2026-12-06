@@ -1,24 +1,62 @@
 #include "history.h"
 
 #include <Arduino.h>
+#include <LittleFS.h>
 #include <Preferences.h>
 
+#include "history_file.h"
+
+// ----- store:: on LittleFS ----------------------------------------------------------------------
+namespace store {
+bool exists(const char* path) { return LittleFS.exists(path); }
+bool remove(const char* path) { return LittleFS.remove(path); }
+bool rename(const char* from, const char* to) { return LittleFS.rename(from, to); }
+
+long size(const char* path) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return -1;
+  const long bytes = static_cast<long>(f.size());
+  f.close();
+  return bytes;
+}
+
+bool read(const char* path, size_t offset, void* data, size_t len) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return false;
+  const bool ok = f.seek(offset) && f.read(static_cast<uint8_t*>(data), len) == len;
+  f.close();
+  return ok;
+}
+
+bool write(const char* path, const void* data, size_t len, bool append) {
+  File f = LittleFS.open(path, append ? "a" : "w");
+  if (!f) return false;
+  const bool ok = f.write(static_cast<const uint8_t*>(data), len) == len;
+  f.close();
+  return ok;
+}
+}  // namespace store
+
 namespace {
-constexpr size_t kCapacity = kWorkoutHistoryCapacity;
+bool mounted = false;
+
+// ----- Records kept in NVS by older firmware (at most 30, newest first) -------------------------
+constexpr size_t kNvsCapacity = 30;
+constexpr const char* kNvsKeys[] = {"sessions3", "sessions2", "sessions1"};
 
 template <typename Record>
-bool readRecords(Preferences& prefs, const char* key, Record* records, size_t& count) {
+bool readNvs(Preferences& prefs, const char* key, Record* records, size_t& count) {
   count = 0;
   if (!prefs.isKey(key)) return true;
   const size_t bytes = prefs.getBytesLength(key);
-  if (!bytes || bytes % sizeof(Record) || bytes > kCapacity * sizeof(Record)) return false;
+  if (!bytes || bytes % sizeof(Record) || bytes > kNvsCapacity * sizeof(Record)) return false;
   if (prefs.getBytes(key, records, bytes) != bytes) return false;
   count = bytes / sizeof(Record);
   return true;
 }
 
-bool load(Preferences& prefs, WorkoutRecord* records, size_t& count) {
-  if (prefs.isKey("sessions3")) return readRecords(prefs, "sessions3", records, count);
+bool loadNvs(Preferences& prefs, WorkoutRecord* records, size_t& count) {
+  if (prefs.isKey("sessions3")) return readNvs(prefs, "sessions3", records, count);
 
   if (prefs.isKey("sessions2")) {
     struct RecordV2 {
@@ -32,8 +70,8 @@ bool load(Preferences& prefs, WorkoutRecord* records, size_t& count) {
       int16_t maxHeartRate;
     };
     static_assert(sizeof(RecordV2) == 28, "sessions2 on-flash layout");
-    RecordV2 v2[kCapacity];
-    if (!readRecords(prefs, "sessions2", v2, count)) return false;
+    RecordV2 v2[kNvsCapacity];
+    if (!readNvs(prefs, "sessions2", v2, count)) return false;
     for (size_t i = 0; i < count; ++i) {
       records[i] = WorkoutRecord{};
       records[i].startedAtMs = static_cast<uint64_t>(v2[i].startedAtUtc) * 1000ULL;
@@ -54,8 +92,8 @@ bool load(Preferences& prefs, WorkoutRecord* records, size_t& count) {
     int32_t caloriesKcal;
   };
   static_assert(sizeof(LegacyRecord) == 12, "sessions1 on-flash layout");
-  LegacyRecord legacy[kCapacity];
-  if (!readRecords(prefs, "sessions1", legacy, count)) return false;
+  LegacyRecord legacy[kNvsCapacity];
+  if (!readNvs(prefs, "sessions1", legacy, count)) return false;
   for (size_t i = 0; i < count; ++i) {
     records[i] = WorkoutRecord{};
     records[i].seconds = legacy[i].seconds;
@@ -64,65 +102,105 @@ bool load(Preferences& prefs, WorkoutRecord* records, size_t& count) {
   }
   return true;
 }
-}  // namespace
 
-bool saveWorkout(const WorkoutRecord& record) {
-  Preferences prefs;
-  WorkoutRecord records[kCapacity];
-  size_t count;
-  if (!prefs.begin("workouts") || !load(prefs, records, count)) return false;
-  count = min(count + 1, kCapacity);
-  memmove(records + 1, records, (count - 1) * sizeof(record));
-  records[0] = record;
-  const size_t bytes = count * sizeof(record);
-  return prefs.putBytes("sessions3", records, bytes) == bytes;
+// True when the newest `count` file records are exactly `records` (newest first).
+bool fileStartsWith(const WorkoutRecord* records, size_t count) {
+  WorkoutRecord current[kNvsCapacity];
+  int got = 0;
+  if (!historyfile::read(0, current, static_cast<int>(count), got) || got != static_cast<int>(count)) return false;
+  return memcmp(current, records, count * sizeof(WorkoutRecord)) == 0;
 }
 
-bool loadWorkouts(WorkoutRecord* records, int& count) {
-  count = 0;
+// Moves NVS records into the record file. Firmware before the LittleFS history kept them there,
+// and an older firmware flashed again later would add new ones. NVS is cleared only once the
+// file holds them, and a migration interrupted after the copy is not repeated.
+void migrateNvs() {
   Preferences prefs;
-  if (!prefs.begin("workouts", true)) {
-    // The namespace does not exist until the first save: that is an empty history, not an error.
-    return true;
+  if (!prefs.begin("workouts", false)) return;
+  WorkoutRecord records[kNvsCapacity];
+  size_t count = 0;
+  if (!loadNvs(prefs, records, count)) {
+    Serial.println("[HISTORY] NVS records unreadable; left in place");
+    prefs.end();
+    return;
   }
-  size_t loaded = 0;
-  const bool ok = load(prefs, records, loaded);
-  count = ok ? static_cast<int>(loaded) : 0;
-  return ok;
+  if (count > 0 && !fileStartsWith(records, count)) {
+    for (size_t i = count; i-- > 0;) {  // oldest first
+      if (!historyfile::append(records[i], kWorkoutHistoryCapacity)) {
+        Serial.println("[HISTORY] NVS migration failed; NVS kept");
+        prefs.end();
+        return;
+      }
+    }
+    if (!fileStartsWith(records, count)) {
+      Serial.println("[HISTORY] NVS migration check failed; NVS kept");
+      prefs.end();
+      return;
+    }
+    Serial.printf("[HISTORY] moved %u records from NVS\n", static_cast<unsigned>(count));
+  }
+  for (const char* key : kNvsKeys) {
+    if (prefs.isKey(key)) prefs.remove(key);
+  }
+  prefs.end();
+}
+
+bool ready() {
+  if (mounted) return true;
+  // formatOnFail: a partition that was never used (or not LittleFS) is formatted on first mount.
+  if (!LittleFS.begin(true, "/littlefs", 4, "spiffs")) {
+    Serial.println("[HISTORY] LittleFS mount failed");
+    return false;
+  }
+  if (!historyfile::recover()) {
+    Serial.println("[HISTORY] record file recovery failed");
+    LittleFS.end();
+    return false;
+  }
+  mounted = true;
+  migrateNvs();
+  const int count = historyfile::count();
+  Serial.printf("[HISTORY] %d records, %u of %u KB used\n", count,
+                static_cast<unsigned>(LittleFS.usedBytes() / 1024), static_cast<unsigned>(LittleFS.totalBytes() / 1024));
+  return true;
+}
+
+// Calls `print` for every record, newest first, a page at a time.
+template <typename Print>
+bool forEachRecord(Print print) {
+  if (!ready()) return false;
+  const int total = historyfile::count();
+  if (total < 0) return false;
+  WorkoutRecord page[32];
+  for (int first = 0; first < total; first += 32) {
+    int got = 0;
+    if (!historyfile::read(first, page, 32, got)) return false;
+    for (int i = 0; i < got; ++i) print(first + i, page[i]);
+  }
+  return true;
+}
+}  // namespace
+
+bool historyBegin() { return ready(); }
+
+bool saveWorkout(const WorkoutRecord& record) {
+  return ready() && historyfile::append(record, kWorkoutHistoryCapacity);
+}
+
+int workoutCount() { return ready() ? historyfile::count() : -1; }
+
+bool loadWorkouts(int first, WorkoutRecord* records, int max, int& count) {
+  count = 0;
+  return ready() && historyfile::read(first, records, max, count);
 }
 
 bool deleteWorkout(int index, const WorkoutRecord& expected) {
-  Preferences prefs;
-  WorkoutRecord records[kCapacity];
-  size_t count;
-  if (!prefs.begin("workouts") || !load(prefs, records, count)) return false;
-  if (index < 0 || static_cast<size_t>(index) >= count) return false;
-  if (memcmp(&records[index], &expected, sizeof(WorkoutRecord)) != 0) return false;
-  memmove(records + index, records + index + 1, (count - index - 1) * sizeof(WorkoutRecord));
-  --count;
-  if (count == 0) {
-    // Remove legacy keys too, otherwise load() would fall back to them.
-    for (const char* key : {"sessions3", "sessions2", "sessions1"}) {
-      if (prefs.isKey(key) && !prefs.remove(key)) return false;
-    }
-    return true;
-  }
-  const size_t bytes = count * sizeof(WorkoutRecord);
-  return prefs.putBytes("sessions3", records, bytes) == bytes;
+  return ready() && historyfile::remove(index, expected);
 }
 
 void printWorkoutHistory() {
-  Preferences prefs;
-  WorkoutRecord records[kCapacity];
-  size_t count;
   Serial.println("t,sec,m,kcal,rpm,res,hr,hrMax");
-  if (!prefs.begin("workouts", true)) return;
-  if (!load(prefs, records, count)) {
-    Serial.println("[HISTORY] read failed");
-    return;
-  }
-  for (size_t i = 0; i < count; ++i) {
-    const auto& r = records[i];
+  const bool ok = forEachRecord([](int, const WorkoutRecord& r) {
     if (r.startedAtMs) Serial.printf("%llu", static_cast<unsigned long long>(r.startedAtMs));
     Serial.print(',');
     Serial.printf("%lu,", static_cast<unsigned long>(r.seconds));
@@ -138,21 +216,14 @@ void printWorkoutHistory() {
     Serial.print(',');
     if (r.maxHeartRate > 0) Serial.print(r.maxHeartRate);
     Serial.println();
-  }
+  });
+  if (!ok) Serial.println("[HISTORY] read failed");
 }
 
 void printWorkoutHistoryJson() {
-  Preferences prefs;
-  WorkoutRecord records[kCapacity];
-  size_t count = 0;
-  if (!prefs.begin("workouts", true) || !load(prefs, records, count)) {
-    Serial.println("[]");
-    return;
-  }
   Serial.print('[');
-  for (size_t i = 0; i < count; ++i) {
-    if (i > 0) Serial.print(',');
-    const auto& r = records[i];
+  forEachRecord([](int index, const WorkoutRecord& r) {
+    if (index > 0) Serial.print(',');
     Serial.print("{\"t\":");
     if (r.startedAtMs) {
       Serial.printf("%llu", static_cast<unsigned long long>(r.startedAtMs));
@@ -178,6 +249,6 @@ void printWorkoutHistoryJson() {
     if (r.maxHeartRate > 0) Serial.print(r.maxHeartRate);
     else Serial.print("null");
     Serial.print('}');
-  }
+  });
   Serial.println(']');
 }

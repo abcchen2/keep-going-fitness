@@ -76,8 +76,11 @@ enum class HistoryLoad : uint8_t { Loading, Ready, Failed };
 
 struct HistoryView {
   HistoryLoad load = HistoryLoad::Loading;
+  // A window of the list: records[0 .. loaded) are list rows first .. first + loaded (newest first).
   const WorkoutRecord* records = nullptr;
-  int count = 0;
+  int first = 0;
+  int loaded = 0;
+  int count = 0;  // total records
   int scroll = 0;
   uint64_t nowUtcMs = 0;  // 0 when the clock is not set
   float spinnerDeg = 0;
