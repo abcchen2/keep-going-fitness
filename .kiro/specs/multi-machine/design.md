@@ -22,8 +22,7 @@ An audit of the current Android code (same logic on iOS) found these writes woul
 | `EllipticalController.sendRaw` | any bytes | debug tool |
 | Forced HuanTong protocol | weight frame and `20 C1 …` every second | user forces the protocol |
 
-The official app itself starts and stops the belt automatically (countdown, sport state machine:
-`MotionStateMachine` 118/124/135, `V2Handler` 69–117, `FtmsHandler` 49–90). We do not copy that.
+The official app itself starts and stops the belt automatically (countdown, sport state machine). We do not copy that.
 
 ## Components
 
@@ -83,8 +82,8 @@ enum MachineFamily(typeCode, movementLabelRes, movementUnitRes) {
 ```
 
 `MachineState.family` is derived from `machineType` (existing). `ResistanceTables.typeName` /
-`describe` gain bike, rower and treadmill sub-type names from `EnumDeviceKt` (only names that
-survived decompilation; jadx placeholders such as `f68` become "sub type N").
+`describe` gain bike, rower and treadmill sub-type names (known model numbers only;
+anything else becomes "sub type N").
 
 ### `MachineState` additions
 
@@ -160,12 +159,12 @@ read-only UI appears. The connect card gets a family picker next to the demo but
 | PENDING holds writes instead of sending them | The family is not known at connect time on 2.0 / 1.0 boxes. |
 | Any treadmill evidence closes the gate, no override | A false positive only costs control of one machine; a false negative can injure. |
 | Remember treadmill addresses | The first writes after a reconnect happen before 0x8802 is read again. |
-| No treadmill calorie formula | The official app has none (`MotionData.setTreadmillData`); inventing one would be unverifiable. |
-| Rower interval analysis deferred | Needs the official `RowingAnalysis` port (sub-type tuned constants) and cannot be checked without a log from a real rower. |
+| No treadmill calorie formula | The official app has none; inventing one would be unverifiable. |
+| Rower interval analysis deferred | Needs the official stroke analysis (sub-type tuned constants) and cannot be checked without a log from a real rower. |
 | Do not port the official 60/30 rpm substitution | Our `reportRpm` drops out-of-range values; substituting would add phantom calories. |
 
 Known differences with 4.5.17 kept on purpose (affect ellipticals, out of scope here):
-`ResistanceTables.readWriteMode` returns 2 where 4.5.17 `ToolsKt` 305–321 returns 0 for raw 2
+`ResistanceTables.readWriteMode` returns 2 where 4.5.17 returns 0 for raw 2
 and ≥ 6, and the table is applied whenever 0x8806 has no max. Both need an elliptical log to settle.
 
 ## Testing strategy
@@ -185,5 +184,5 @@ and ≥ 6, and the table is applied whenever 0x8806 has no max. Both need an ell
 - 2.0 treadmills: value of 0x8801, whether 0x8813 streams without a start command, distance unit and the 0x18 scaling, 0x8814 unit.
 - 1.0 treadmills: whether status/fold frames arrive without the official automatic `AB 00 …` write on FFED.
 - FTMS treadmills and rowers: whether data streams without Request Control `00`.
-- 2.0 bikes: real max for sub types 23, 25, 33 (jadx output is ambiguous), whether 0x8813 bytes 9–10 are watts.
+- 2.0 bikes: real max for sub types 23, 25, 33 (decompiled output is ambiguous), whether 0x8813 bytes 9–10 are watts.
 - Rowers: 0x8813 speed unit, which upload mode real rowers use, 1.0 rower frame version.

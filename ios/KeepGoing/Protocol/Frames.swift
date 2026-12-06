@@ -20,7 +20,7 @@ struct SportData {
 
 /// Mobi private frame layouts (2.0 and 1.0 boxes); sources in docs/PROTOCOL.en.md §8.
 enum MobiFrames {
-    /// ToolsKt.getIncline(): bit 7 set means a negative incline, 128 − value.
+    /// Incline byte: bit 7 set means a negative incline, 128 − value.
     static func incline(_ raw: Int) -> Int { raw & 0x80 != 0 ? 128 - raw : raw }
 
     /// 2.0 box 0x8813, length 9, 11 or 13, big endian:
@@ -71,7 +71,7 @@ enum MobiFrames {
         )
     }
 
-    /// 2.0 box 0x8814 and 1.0 box `AD hi lo` (BaseHandler.upTreadmillCadence): steps/min = 30000 / interval.
+    /// 2.0 box 0x8814 and 1.0 box `AD hi lo`: steps/min = 30000 / interval.
     static func stepRate(_ hi: UInt8, _ lo: UInt8) -> Double? {
         let interval = (Int(hi) << 8) | Int(lo)
         return interval == 0 ? nil : 30_000.0 / Double(interval)
@@ -79,7 +79,7 @@ enum MobiFrames {
 }
 
 /// FTMS data characteristics (Bluetooth SIG Fitness Machine Service 1.0, field order as in the
-/// official *DataFlags enums). Little endian. Bit 0 is inverted ("More Data").
+/// spec's data flags). Little endian. Bit 0 is inverted ("More Data").
 enum FtmsData {
     struct Part {
         let size: Int

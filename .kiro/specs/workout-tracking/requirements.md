@@ -2,7 +2,7 @@
 
 > Origin: requested after the first version shipped. The owner's previous home-made app
 > showed 300+ kcal after less than 10 minutes, so the calorie and distance rules below were
-> derived from the official app's `MotionData` / `SportStateMachineToolKt` and hardened
+> derived from the official app's workout logic and hardened
 > against the known accumulation bugs.
 
 ## Introduction

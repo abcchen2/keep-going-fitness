@@ -31,7 +31,7 @@ Every task: Android first, then the iOS mirror; strings in both `strings.xml`; p
 ## Phase 1 — Bikes and shared groundwork
 
 - [x] 7. `MachineFamily` and sub-type names
-  - `fromType`, labels/units, bike/rower/treadmill names from `EnumDeviceKt`; FTMS family from first data notification.
+  - `fromType`, labels/units, bike/rower/treadmill model numbers; FTMS family from first data notification.
   - _Requirements: 2.1, 2.2_
 - [x] 8. Bike resistance table (2.0 sub types 24, 25, 32, 33) and checks of speed/calorie rules
   - _Requirements: 3.1, 3.2, 3.3, 3.4_
@@ -54,7 +54,7 @@ Every task: Android first, then the iOS mirror; strings in both `strings.xml`; p
   - _Requirements: 4.6_
 - [x] 16. Demo rower, history strokes
   - _Requirements: 6.3, 7.1, 7.2_
-- [ ] 17. (Only after a volunteer log) stroke detection from intervals, port of the official `RowingAnalysis` rules
+- [ ] 17. (Only after a volunteer log) stroke detection from intervals, reimplementing the official stroke-analysis rules
 
 ## Phase 3 — Treadmills (recording only)
 

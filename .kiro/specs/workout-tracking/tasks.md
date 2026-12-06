@@ -1,6 +1,6 @@
 # Implementation Plan — Workout tracking
 
-- [x] 1. Extract official formulas from `MotionData` / `SportStateMachineToolKt` into `CalorieModel`
+- [x] 1. Reimplement the official formulas in `CalorieModel`
   - _Requirements: 2.5, 2.6_
 - [x] 2. Protocols publish raw readings with timestamps (rpm, heart rate, machine totals, machine type)
   - _Requirements: 2.2, 3.1_

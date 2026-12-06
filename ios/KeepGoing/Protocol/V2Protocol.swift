@@ -25,7 +25,7 @@ final class V2Protocol: MachineProtocol {
     private var uploadMode = 0
     private var magnets = 1
     private var rangeFromDevice = false
-    /// 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10 (V2Handler "is0x18Treadmill").
+    /// 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10.
     private var treadmillTimes10 = false
 
     override func start() {
@@ -176,7 +176,7 @@ final class V2Protocol: MachineProtocol {
                 switch family {
                 case .rower:
                     // Rowers send one interval per stroke; turning them into strokes needs the official
-                    // RowingAnalysis port, which waits for a log from a real rower (req 4.6).
+                    // stroke analysis, which waits for a log from a real rower (req 4.6).
                     if uploadMode == 1 { markRowerUnsupported(ch, value) }
                 case .treadmill:
                     break
@@ -222,7 +222,7 @@ final class V2Protocol: MachineProtocol {
         }
     }
 
-    /// 0x880E byte 1 = 2: the treadmill's safety key was pulled (V2Handler: "跑步机已急停").
+    /// 0x880E byte 1 = 2: the treadmill's safety key was pulled (emergency stop).
     private func onTreadmillState(emergencyStop: Bool) {
         let current = host.state.machineError
         if emergencyStop && current != MachineError.emergencyStop {

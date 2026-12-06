@@ -62,7 +62,7 @@ would send start/pause/stop and resistance frames to a treadmill (see Requiremen
 #### Acceptance Criteria
 
 1. The system SHALL derive the machine family from the reported device type code (2.0: 0x8802, 1.0: `AB 04` byte 3 or a rower frame `AB 03`), from the name on HuanTong boards (`MOBI-E` = elliptical, other names = bike), and on FTMS from the first data notification (0x2ACE elliptical, 0x2AD2 bike, 0x2AD1 rower, 0x2ACD treadmill), falling back to which data characteristics exist.
-2. The machine description SHALL use the official sub-type names (`EnumDeviceKt.getDeviceSubtypeName`) for bikes, rowers and treadmills where the name survived decompilation, and "sub type N" otherwise.
+2. The machine description SHALL use the official model numbers for bikes, rowers and treadmills where known, and "sub type N" otherwise.
 3. The movement-signal label and unit SHALL follow the family: cadence rpm (elliptical, bike, unknown), stroke rate spm (rower), step rate steps/min (treadmill).
 4. Connect-screen hints and the HuanTong / FTMS / 1.0 waiting texts SHALL use generic wording ("machine") instead of "elliptical". In keep-going-fitness `app_name` and `app_subtitle` are generic too (Keep Going / 健身器续命).
 
@@ -73,7 +73,7 @@ would send start/pause/stop and resistance frames to a treadmill (see Requiremen
 #### Acceptance Criteria
 
 1. Resistance and start/pause/stop commands for bikes SHALL be byte-identical to the elliptical ones on every protocol (official handlers have no bike-specific frames).
-2. The 2.0 bike resistance table SHALL match 4.5.17 `V2Handler`: sub type 1 → mode 0 / max 24; 18 → 3/24; 19, 20 → 2/32; 21 → 3/32; 22 → 2/32; 23 → 3/24; 24 → 3/32; 25 (fan bike MBH2201) → 0/24; 32 → 3/32; 33 → 2/8; other → 0/24. The 1.0 bike table SHALL stay as it is (it already matches).
+2. The 2.0 bike resistance table SHALL match 4.5.17: sub type 1 → mode 0 / max 24; 18 → 3/24; 19, 20 → 2/32; 21 → 3/32; 22 → 2/32; 23 → 3/24; 24 → 3/32; 25 (fan bike MBH2201) → 0/24; 32 → 3/32; 33 → 2/8; other → 0/24. The 1.0 bike table SHALL stay as it is (it already matches).
 3. For bikes the formula speed SHALL be rpm / 2.68 km/h (no elliptical /4) and the calorie formulas SHALL be the same as for ellipticals without the elliptical sub type 17 power factor.
 4. FTMS bikes SHALL be parsed from Indoor Bike Data 0x2AD2 (cadence resolution 0.5).
 
@@ -88,7 +88,7 @@ would send start/pause/stop and resistance frames to a treadmill (see Requiremen
 3. WHERE the machine is an FTMS rower THEN the system SHALL parse Rower Data 0x2AD1 (little-endian, inverted bit 0): stroke rate (×0.5), stroke count, total distance, pace, power, total energy, heart rate, elapsed time.
 4. The movement signal SHALL be the stroke rate, stale after 5 s.
 5. Stroke count SHALL be accumulated from counter increments only (same `DeviceCounter` rules as distance and calories).
-6. WHERE only stroke intervals are available (2.0 upload mode 1 via 0x8811, or a 1.0 rower) THEN the system SHALL show that this rower's data is not supported yet and SHALL log the raw frames. Stroke detection from intervals (official `RowingAnalysis`) is deferred until a tester supplies a log from such a rower (Requirement 9 tasks).
+6. WHERE only stroke intervals are available (2.0 upload mode 1 via 0x8811, or a 1.0 rower) THEN the system SHALL show that this rower's data is not supported yet and SHALL log the raw frames. Stroke detection from intervals (as in the official app) is deferred until a tester supplies a log from such a rower (Requirement 9 tasks).
 
 ### Requirement 5: Treadmills, workout recording
 

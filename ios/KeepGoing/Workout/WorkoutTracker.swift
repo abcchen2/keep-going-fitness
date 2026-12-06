@@ -257,7 +257,7 @@ final class WorkoutTracker: ObservableObject {
         } else {
             switch family {
             case .treadmill:
-                // Belt speed × time, the treadmill fallback of the official MotionData.
+                // Belt speed × time, the same treadmill fallback as the official app.
                 distanceM += move / 3.6 * sec
                 distanceSource = .formula
             case .rower:
@@ -284,7 +284,7 @@ final class WorkoutTracker: ObservableObject {
             calorieSource = .formula
             kcalPerMin = rate * 60
         } else {
-            // No official formula for rowers and treadmills (MotionData.setTreadmillData).
+            // No official formula for rowers and treadmills.
             calorieSource = .notReported
             kcalPerMin = 0
         }

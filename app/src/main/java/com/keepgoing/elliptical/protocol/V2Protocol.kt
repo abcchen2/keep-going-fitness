@@ -40,7 +40,7 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
     private var uploadMode = 0
     private var magnets = 1
     private var rangeFromDevice = false
-    /** 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10 (V2Handler "is0x18Treadmill"). */
+    /** 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10. */
     private var treadmillTimes10 = false
 
     override fun start() {
@@ -188,7 +188,7 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
             BleUuids.V2_INTERVAL -> if ((uploadMode == 1 || uploadMode == 3) && value.size >= 2) {
                 when (family) {
                     // Rowers send one interval per stroke; turning them into strokes needs the official
-                    // RowingAnalysis port, which waits for a log from a real rower (req 4.6).
+                    // stroke analysis, which waits for a log from a real rower (req 4.6).
                     MachineFamily.ROWER -> if (uploadMode == 1) markRowerUnsupported(ch, value)
                     MachineFamily.TREADMILL -> Unit
                     else -> {
@@ -223,7 +223,7 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
         }
     }
 
-    /** 0x880E byte 1 = 2: the treadmill's safety key was pulled (V2Handler: "跑步机已急停"). */
+    /** 0x880E byte 1 = 2: the treadmill's safety key was pulled (emergency stop). */
     private fun onTreadmillState(emergencyStop: Boolean) {
         val current = host.state.machineError
         if (emergencyStop && current != MachineError.EmergencyStop) {

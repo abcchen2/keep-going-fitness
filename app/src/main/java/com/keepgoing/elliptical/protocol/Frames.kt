@@ -31,14 +31,14 @@ data class SportData(
  * sources are listed in docs/PROTOCOL.en.md §8. ios/KeepGoing/Protocol/Frames.swift mirrors this file.
  */
 object MobiFrames {
-    /** ToolsKt.getIncline(): bit 7 set means a negative incline, 128 − value. */
+    /** Incline byte: bit 7 set means a negative incline, 128 − value. */
     fun incline(raw: Int): Int = if (raw and 0x80 != 0) 128 - raw else raw
 
     /**
-     * 2.0 box 0x8813 (V2Handler, ALL_DEVICE_DATA_TYPE), length 9, 11 or 13, big endian:
+     * 2.0 box 0x8813 (all-device data frame), length 9, 11 or 13, big endian:
      *  [0] speed / 10 km/h, [1] incline, [2] cadence | stroke rate | step rate, [3..4] duration s,
      *  [5..6] distance m, [7..8] kcal / 10, [9..10] power W (len ≥ 11), [11..12] strokes (len ≥ 13).
-     * Treadmills: distance and kcal × 10 when 0x8803 is 0x18 ("is0x18Treadmill").
+     * Treadmills: distance and kcal × 10 when 0x8803 is 0x18.
      * Returns null for any other length (the official app uses 7 and 15 for small equipment).
      */
     fun v2AllData(v: ByteArray, family: MachineFamily, treadmillTimes10: Boolean): SportData? {
@@ -79,7 +79,7 @@ object MobiFrames {
     }
 
     /**
-     * 1.0 box treadmill status frame `AB 04 …` (V1Handler.bleVer0x01DeviceNotifyProcessing):
+     * 1.0 box treadmill status frame `AB 04 …`:
      *  [7] speed / 10 km/h, [8] incline, [9] heart rate, [10] step rate (folding models, sub type 18),
      *  [11..12] duration s, [13..14] distance × 10 m, [15..16] kcal, [17] error code, big endian.
      * A speed above 20 km/h is not trusted (the official app replaces it with 5.0; this app drops it).
@@ -99,7 +99,7 @@ object MobiFrames {
         )
     }
 
-    /** 2.0 box 0x8814 and 1.0 box `AD hi lo` (BaseHandler.upTreadmillCadence): steps/min = 30000 / interval. */
+    /** 2.0 box 0x8814 and 1.0 box `AD hi lo`: steps/min = 30000 / interval. */
     fun stepRate(hi: Int, lo: Int): Double? {
         val interval = (hi shl 8) or lo
         return if (interval == 0) null else 30_000.0 / interval
@@ -108,7 +108,7 @@ object MobiFrames {
 
 /**
  * FTMS data characteristics (Bluetooth SIG Fitness Machine Service 1.0, field order as in the
- * official CrossTrainerDataFlags / IndoorBikeDataFlags / TreadmillDataFlags / RowerDataFlags).
+ * spec's cross trainer / indoor bike / treadmill / rower data flags).
  * Little endian. Bit 0 is inverted ("More Data"): its field is present when the bit is 0.
  */
 object FtmsData {

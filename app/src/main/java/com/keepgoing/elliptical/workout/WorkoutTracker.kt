@@ -239,7 +239,7 @@ class WorkoutTracker(
             distanceSource = DataSource.MACHINE
         } else {
             when (family) {
-                // Belt speed × time, the treadmill fallback of the official MotionData.
+                // Belt speed × time, the same treadmill fallback as the official app.
                 MachineFamily.TREADMILL -> {
                     distanceM += move / 3.6 * sec
                     distanceSource = DataSource.FORMULA
@@ -267,7 +267,7 @@ class WorkoutTracker(
             calorieSource = DataSource.FORMULA
             kcalPerMin = rate * 60
         } else {
-            // No official formula for rowers and treadmills (MotionData.setTreadmillData).
+            // No official formula for rowers and treadmills.
             calorieSource = DataSource.NOT_REPORTED
             kcalPerMin = 0.0
         }

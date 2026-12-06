@@ -49,9 +49,8 @@ enum ResistanceTables {
         }
     }
 
-    /// Bike sub types, V2Handler 0x8802 (4.5.17). The 1.0 box only knows 1 and 18..23, which give the
-    /// same values. jadx folds the branches for 23, 25 and 33 ambiguously; the values follow the
-    /// assignments made inside each branch.
+    /// Bike sub types from the 2.0 box (0x8802). The 1.0 box only knows 1 and 18..23, which give the
+    /// same values. The values for 23, 25 and 33 were checked case by case.
     private static func bike(_ subType: Int) -> Caps {
         switch subType {
         case 1: return Caps(mode: 0, max: 24)

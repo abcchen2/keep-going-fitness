@@ -21,7 +21,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - All GATT operations go through `GattLink` (one in flight, FIFO, 3 s timeout). Never call
   `BluetoothGatt` directly from protocol code.
 - Support both API 33+ and legacy GATT callbacks; copy notification byte arrays immediately.
-- Keep the characteristic's default write type (official app behaviour via FastBle).
+- Keep the characteristic's default write type (same as the official app).
 - Request MTU 128 after service discovery, before protocol setup.
 - Protocols publish raw readings into `MachineState`; they never accumulate totals.
 

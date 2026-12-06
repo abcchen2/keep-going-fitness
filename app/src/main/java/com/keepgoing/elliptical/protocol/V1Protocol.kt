@@ -67,7 +67,7 @@ class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
     override fun onNotify(ch: UUID, value: ByteArray) {
         if (handleStandardNotify(ch, value) || value.isEmpty()) return
         when (value[0].u()) {
-            // Treadmill-only frames (V1Handler 102–117): any of them is treadmill evidence.
+            // Treadmill-only frames: any of them is treadmill evidence.
             0xAD -> {
                 treadmillEvidence(R.string.reason_v1_ad)
                 if (value.size >= 3) MobiFrames.stepRate(value[1].u(), value[2].u())?.let { rate -> host.update { it.copy(stepRate = rate) } }

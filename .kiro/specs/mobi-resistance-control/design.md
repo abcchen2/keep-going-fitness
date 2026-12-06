@@ -25,7 +25,7 @@ flowchart TD
 
 - `ble/GattLink`: `connect`, `read`, `write`, `enableNotify` (notify or indicate),
   `requestMtu`; FIFO queue, 3 s per-op timeout, API 33+ and legacy callbacks. Write type is
-  the stack default for the characteristic (same as FastBle in the official app).
+  the stack default for the characteristic (same as the official app).
 - `protocol/MachineProtocol`: `start()`, `onNotify()`, `setResistance()`, `sendWorkout()`,
   `release()` plus shared helpers (`applyRange`, `reportRpm`, `reportResistance`, standard
   heart-rate/battery/device-info handling).

@@ -51,7 +51,7 @@ final class V1Protocol: MachineProtocol {
 
     override func onNotify(_ ch: CBUUID, _ value: [UInt8]) {
         if handleStandardNotify(ch, value) || value.isEmpty { return }
-        // Treadmill-only frames (V1Handler 102–117): any of them is treadmill evidence.
+        // Treadmill-only frames: any of them is treadmill evidence.
         if value[0] == 0xAD {
             treadmillEvidence("reason_v1_ad")
             if value.count >= 3, let rate = MobiFrames.stepRate(value[1], value[2]) {

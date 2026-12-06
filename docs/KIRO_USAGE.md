@@ -12,7 +12,7 @@ a conversational (vibe) session the agent:
 
 1. Found JDK 21 on the machine, downloaded jadx and decompiled both APKs (22,625 and 11,333 classes).
 2. Located the BLE layer among obfuscated packages (`u.j.a`, `e.j.a.a`, …) and read the
-   connect callback, the four protocol handlers, the GATT queue and the FastBle wrapper.
+   connect callback, the four protocol handlers, the GATT queue and the BLE wrapper.
 3. Spotted the non-obvious details, each of which explains a failure mode of a naive client:
    - the 88FF unlock and the "decimal digit count" length byte (2.0);
    - copying bytes from the last machine frame (1.0);
