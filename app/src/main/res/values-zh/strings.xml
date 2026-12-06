@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。 -->
-<resources>
+<!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。
+     iOS 版（ios/）也使用这两份文件，由 scripts/gen-ios-strings.ps1 转换。 -->
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">椭圆机续命</string>
     <string name="app_subtitle">Keep Going Elliptical · 无需登录，直连椭圆机调阻力</string>
 
@@ -461,4 +462,28 @@
     <string name="adv_copied">日志已复制</string>
     <string name="adv_cleared">日志已清空</string>
     <string name="adv_confirm">确定</string>
+    <string name="workout_levels_total">共 %1$d 档</string>
+    <string name="workout_hold_to_finish">长按结束</string>
+    <string name="workout_footer">运动模式 · 屏幕保持常亮</string>
+    <string name="workout_device_details">设备详情</string>
+    <string name="cd_resistance_down">降低阻力</string>
+    <string name="cd_resistance_up">提高阻力</string>
+    <string name="unit_meter">米</string>
+    <string name="unit_kilometer">公里</string>
+    <string name="unit_kcal_per_min">kcal/分</string>
+    <string name="metric_avg_cadence">平均踏频</string>
+    <string name="metric_avg_resistance">平均阻力</string>
+    <string name="metric_avg_hr">平均心率</string>
+    <string name="metric_max_hr">最高心率</string>
+    <string name="summary_total_time">总时长</string>
+    <string name="summary_sources">里程、热量：%1$s</string>
+    <string name="summary_too_short">不足 %1$d 秒的锻炼不会保存记录</string>
+    <string name="action_save_record">保存记录</string>
+    <string name="action_discard">不保存</string>
+    <string name="action_done">完成</string>
+    <string name="ios_bt_usage" tools:ignore="UnusedResources">通过蓝牙连接莫比椭圆机，用来调节阻力和读取运动数据。</string>
+    <string name="ios_open_settings" tools:ignore="UnusedResources">打开设置</string>
+    <string name="ios_unknown_peripheral" tools:ignore="UnusedResources">系统已不记得上次的设备，已改为扫描，请在列表中点选。</string>
+    <string name="ios_connect_timeout" tools:ignore="UnusedResources">设备 15 秒内没有响应</string>
+    <string name="history_empty">还没有锻炼记录。结束一次锻炼后会显示在这里。</string>
 </resources>

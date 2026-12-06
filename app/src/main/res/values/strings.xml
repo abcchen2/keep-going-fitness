@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order. -->
-<resources>
+<!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order.
+     The iOS app (ios/) uses these files too: scripts/gen-ios-strings.ps1 converts them. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Keep Going Elliptical</string>
     <string name="app_subtitle">Control your elliptical directly over Bluetooth, no login needed</string>
 
@@ -463,4 +464,32 @@
     <string name="adv_copied">Logs copied</string>
     <string name="adv_cleared">Logs cleared</string>
     <string name="adv_confirm">OK</string>
+    <string name="workout_levels_total">%1$d levels</string>
+    <string name="workout_hold_to_finish">Hold to finish</string>
+    <string name="workout_footer">Workout mode · screen stays on</string>
+    <string name="workout_device_details">Device details</string>
+    <string name="cd_resistance_down">Lower resistance</string>
+    <string name="cd_resistance_up">Raise resistance</string>
+    <string name="unit_meter">m</string>
+    <string name="unit_kilometer">km</string>
+    <string name="unit_kcal" translatable="false">kcal</string>
+    <string name="unit_kmh" translatable="false">km/h</string>
+    <string name="unit_rpm" translatable="false">rpm</string>
+    <string name="unit_bpm" translatable="false">bpm</string>
+    <string name="unit_kcal_per_min">kcal/min</string>
+    <string name="metric_avg_cadence">Avg cadence</string>
+    <string name="metric_avg_resistance">Avg resistance</string>
+    <string name="metric_avg_hr">Avg heart rate</string>
+    <string name="metric_max_hr">Max heart rate</string>
+    <string name="summary_total_time">Total time</string>
+    <string name="summary_sources">Distance and calories: %1$s</string>
+    <string name="summary_too_short">Workouts under %1$d s are not recorded</string>
+    <string name="action_save_record">Save record</string>
+    <string name="action_discard">Don\'t save</string>
+    <string name="action_done">Done</string>
+    <string name="ios_bt_usage" tools:ignore="UnusedResources">Connects to your Mobi elliptical over Bluetooth to set the resistance and read workout data.</string>
+    <string name="ios_open_settings" tools:ignore="UnusedResources">Open Settings</string>
+    <string name="ios_unknown_peripheral" tools:ignore="UnusedResources">iOS no longer knows the last device, scanning instead. Tap it in the list.</string>
+    <string name="ios_connect_timeout" tools:ignore="UnusedResources">No answer from the device within 15 s</string>
+    <string name="history_empty">No workouts yet. Finished workouts show up here.</string>
 </resources>

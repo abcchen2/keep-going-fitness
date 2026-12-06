@@ -1,0 +1,228 @@
+import CoreBluetooth
+import Foundation
+
+/// What a protocol implementation may use. Everything runs on the main queue.
+/// Port of protocol/MachineProtocol.kt.
+protocol ProtocolHost: AnyObject {
+    var link: GattLink { get }
+    var deviceName: String { get }
+    var settings: AppSettings { get }
+    var state: MachineState { get }
+    func update(_ transform: (inout MachineState) -> Void)
+    func log(_ line: String)
+    @discardableResult
+    func postDelayed(_ delayMs: Int, _ block: @escaping () -> Void) -> DispatchWorkItem
+    func cancel(_ item: DispatchWorkItem)
+}
+
+class MachineProtocol {
+    unowned let host: ProtocolHost
+
+    init(host: ProtocolHost) {
+        self.host = host
+    }
+
+    var kind: ProtocolKind { fatalError("subclass must override kind") }
+
+    /// Called once after service discovery. Subscribe, read capabilities, etc.
+    func start() {}
+
+    func onNotify(_ ch: CBUUID, _ value: [UInt8]) {}
+
+    /// Sends a resistance level (already clamped to the machine range by the controller).
+    func setResistance(_ level: Int) {}
+
+    /// Start/pause/stop for machines that need it. 1.0 and HuanTong boards have no such command.
+    func sendWorkout(_ cmd: WorkoutCommand) {}
+
+    /// Stop timers. The link is closed by the controller.
+    func release() {
+        stopHeartRateWatchdog()
+    }
+
+    // ------------------------------------------------------------- shared helpers
+
+    var link: GattLink { host.link }
+
+    func log(_ line: String) { host.log(line) }
+
+    func logRes(_ key: String, _ args: Any...) { host.log(Lf(key, args)) }
+
+    /// Resistance range from the built-in tables, unless the user set an override.
+    func applyRange(_ minLevel: Int, _ maxLevel: Int, _ sourceKey: String, mode: Int? = nil) {
+        let override = host.settings.maxResistanceOverride
+        let realMax = override > 0 ? override : maxLevel
+        let realSource = override > 0 ? "range_manual" : sourceKey
+        let newMin = max(minLevel, 1)
+        let newMax = max(realMax, newMin)
+        host.update {
+            $0.resistanceMin = newMin
+            $0.resistanceMax = newMax
+            $0.resistanceRangeSource = realSource
+            if let mode { $0.resistanceMode = mode }
+            $0.targetResistance = min(max($0.targetResistance, newMin), newMax)
+        }
+        if let mode {
+            logRes("log_range_mode", newMin, newMax, L(realSource), L(ResistanceTables.modeText(mode)))
+        } else {
+            logRes("log_range", newMin, newMax, L(realSource))
+        }
+    }
+
+    func reportResistance(_ level: Int) {
+        guard level > 0 else { return }
+        host.update { $0.reportedResistance = level }
+    }
+
+    func reportRpm(_ rpm: Double) {
+        // Sanity window for RPM values.
+        guard rpm >= 0, rpm <= 200 else { return }
+        let now = monotonicMs()
+        host.update {
+            $0.rpm = rpm
+            $0.rpmUpdatedAt = now
+        }
+    }
+
+    /// Machine heart rate (hand grips, 0x2A37 or the FTMS data field). A valid reading refreshes
+    /// `heartRateUpdatedAt`; 0 means the grips report no contact and clears the value at once,
+    /// so the UI shows "—" right away instead of a frozen number. Other out-of-range values are
+    /// dropped silently (sensor glitch).
+    func reportHeartRate(_ hr: Int) {
+        if (30...250).contains(hr) {
+            let now = monotonicMs()
+            host.update {
+                $0.heartRate = hr
+                $0.heartRateUpdatedAt = now
+            }
+        } else if hr == 0 {
+            reportHeartRateLost()
+        }
+    }
+
+    /// No heart-rate contact (hands off the grips, or the sensor reports contact lost).
+    /// Clears the value so the UI shows "—" right away; logs only on the transition from a
+    /// live reading so a long hands-off period stays quiet.
+    func reportHeartRateLost() {
+        if host.state.heartRate != nil {
+            logRes("log_hr_contact_lost")
+        }
+        host.update {
+            $0.heartRate = nil
+            $0.heartRateUpdatedAt = 0
+        }
+    }
+
+    // ------------------------------------------------------------- heart-rate watchdog
+    //
+    // The heart-rate characteristic (0x2A37) is subscribed once in `setupStandardServices`.
+    // Some machines stop sending those notifications after contact is lost and never resume
+    // them on their own, so a re-grip leaves the UI without heart rate until the user
+    // reconnects. While the link is up and a heart rate was seen before, re-enable the
+    // notification whenever it has been silent for a while.
+
+    /// Heart rate is stale after this long without a valid reading.
+    private static let hrStaleMs: Int64 = 10_000
+    /// Minimum gap between two watchdog re-subscriptions.
+    private static let hrResubscribeMs: Int64 = 10_000
+    /// How often the watchdog checks for a stale heart rate.
+    private static let hrWatchdogMs: Int64 = 5_000
+
+    private var hrWatchdog: DispatchWorkItem?
+    private var hrLastResubscribeAt: Int64 = 0
+
+    private func startHeartRateWatchdog() {
+        guard hrWatchdog == nil else { return }
+        scheduleHrWatchdogCheck()
+    }
+
+    private func scheduleHrWatchdogCheck() {
+        hrWatchdog = host.postDelayed(Int(Self.hrWatchdogMs)) { [weak self] in
+            self?.runHrWatchdogCheck()
+        }
+    }
+
+    private func runHrWatchdogCheck() {
+        let s = host.state
+        let now = monotonicMs()
+        if s.phase == .ready && s.heartRateUpdatedAt > 0 &&
+            now - s.heartRateUpdatedAt > Self.hrStaleMs &&
+            now - hrLastResubscribeAt > Self.hrResubscribeMs {
+            if let ch = link.characteristic(BleUuids.serviceHeartRate, BleUuids.charHeartRate) {
+                hrLastResubscribeAt = now
+                logRes("log_hr_resubscribe")
+                link.enableNotify(ch)
+            }
+        }
+        scheduleHrWatchdogCheck()
+    }
+
+    private func stopHeartRateWatchdog() {
+        if let item = hrWatchdog { host.cancel(item) }
+        hrWatchdog = nil
+    }
+
+    func reportMachineType(_ type: Int, _ subType: Int?) {
+        host.update {
+            $0.machineType = type
+            $0.subType = subType
+        }
+    }
+
+    /// Device information, battery and heart rate, handled the same way for every protocol.
+    func setupStandardServices() {
+        for id in [BleUuids.charModelNumber, BleUuids.charFirmware] {
+            guard let ch = link.characteristic(BleUuids.serviceDeviceInfo, id) else { continue }
+            link.read(ch) { [weak self] v in
+                guard let self, let v else { return }
+                let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{0}"))
+                let text = String(decoding: v, as: UTF8.self).trimmingCharacters(in: trim)
+                let isModel = id == BleUuids.charModelNumber
+                self.logRes(isModel ? "log_model" : "log_firmware", text)
+                self.host.update {
+                    if isModel { $0.modelNumber = text } else { $0.firmware = text }
+                }
+            }
+        }
+        if let ch = link.characteristic(BleUuids.serviceBattery, BleUuids.charBatteryLevel) {
+            link.read(ch) { [weak self] v in
+                guard let self, let v, let first = v.first else { return }
+                self.host.update { $0.battery = Int(first) }
+            }
+        }
+        if let ch = link.characteristic(BleUuids.serviceHeartRate, BleUuids.charHeartRate) {
+            link.enableNotify(ch)
+            startHeartRateWatchdog()
+        }
+    }
+
+    /// Returns true if `ch` was a standard characteristic and has been handled.
+    func handleStandardNotify(_ ch: CBUUID, _ value: [UInt8]) -> Bool {
+        if ch == BleUuids.charHeartRate {
+            if value.count >= 2 {
+                // Flags (Bluetooth Heart Rate Measurement): bit 0 = 16-bit value,
+                // bits 1-2 = sensor contact status (0 not supported, 1 supported but
+                // no contact, 2 contact detected). A contact-lost frame means the
+                // hands left the grips: clear the reading at once.
+                let contact = (Int(value[0]) >> 1) & 0x03
+                if contact == 1 {
+                    reportHeartRateLost()
+                } else {
+                    let hr: Int
+                    if value[0] & 1 == 0 {
+                        hr = Int(value[1])
+                    } else {
+                        hr = value.count >= 3 ? value.u16le(1) : 0
+                    }
+                    reportHeartRate(hr)
+                }
+            }
+            return true
+        }
+        if ch == BleUuids.charBatteryLevel {
+            if let first = value.first { host.update { $0.battery = Int(first) } }
+            return true
+        }
+        return false
+    }
+}
