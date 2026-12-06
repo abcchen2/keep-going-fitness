@@ -10,6 +10,7 @@ import UIKit
 struct HomeScreen: View {
     @EnvironmentObject private var controller: EllipticalController
     @EnvironmentObject private var workout: WorkoutTracker
+    @State private var pickDemo = false
 
     /// Scan once when the tab first appears in this session.
     let autoScan: Bool
@@ -84,7 +85,7 @@ struct HomeScreen: View {
                             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        Button(action: { controller.startDemo() }) {
+                        Button(action: { pickDemo = true }) {
                             Text(L("home_try_demo"))
                                 .font(.system(size: 17))
                                 .foregroundColor(Theme.text)
@@ -138,7 +139,7 @@ struct HomeScreen: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        DemoHintCard(onDemo: { controller.startDemo() })
+                        DemoHintCard(onDemo: { pickDemo = true })
                     }
                 }
             }
@@ -160,6 +161,13 @@ struct HomeScreen: View {
             // Short tips only — the numbered 1-2-3 checklist lives on the
             // nothing-found screen, not here.
             Text([L("home_searching_sub"), L("home_close_official"), L("home_demo_hint")].joined(separator: "\n\n"))
+        }
+        // Demo mode for each family; the elliptical comes first (spec multi-machine, req 7.1).
+        .confirmationDialog(L("home_demo_title"), isPresented: $pickDemo, titleVisibility: .visible) {
+            ForEach([MachineFamily.elliptical, .bike, .rower, .treadmill], id: \.self) { family in
+                Button(L(family.labelKey)) { controller.startDemo(family) }
+            }
+            Button(L("action_close"), role: .cancel) {}
         }
         .confirmationDialog(L("target_title"), isPresented: $showCustomTarget, titleVisibility: .visible) {
             ForEach([0, 15, 30, 45, 60], id: \.self) { minutes in

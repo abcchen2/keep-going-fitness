@@ -8,8 +8,8 @@ import com.keepgoing.elliptical.ble.s16le
 import com.keepgoing.elliptical.ble.toHex
 import com.keepgoing.elliptical.ble.u
 import com.keepgoing.elliptical.ble.u16le
-import com.keepgoing.elliptical.ble.u24le
 import com.keepgoing.elliptical.model.FtmsResistanceEncoding
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.UiText
 import com.keepgoing.elliptical.model.WorkoutCommand
@@ -43,7 +43,10 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
         val svc = BleUuids.FTMS_SERVICE
         controlPoint = link.characteristic(svc, BleUuids.FTMS_CONTROL_POINT)
         val cp = controlPoint
-        if (cp == null) {
+        if (host.state.readOnly) {
+            // Treadmill: the control point is never touched, not even Request Control (req 1.2).
+            logRes(R.string.log_ftms_read_only)
+        } else if (cp == null) {
             logRes(R.string.warn_no_2ad9)
         } else {
             // Mobi machines accept writes without a control-point subscription, so
@@ -62,6 +65,8 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
         for (id in listOf(
             BleUuids.FTMS_CROSS_TRAINER_DATA,
             BleUuids.FTMS_INDOOR_BIKE_DATA,
+            BleUuids.FTMS_ROWER_DATA,
+            BleUuids.FTMS_TREADMILL_DATA,
             BleUuids.FTMS_TRAINING_STATUS,
             BleUuids.FTMS_STATUS,
         )) {
@@ -71,11 +76,44 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
             }
         }
         setupStandardServices()
-        val elliptical = link.characteristic(svc, BleUuids.FTMS_CROSS_TRAINER_DATA) != null
-        reportMachineType(if (elliptical) ResistanceTables.TYPE_ELLIPTICAL else ResistanceTables.TYPE_BIKE, null)
-        host.update {
-            it.copy(controlReady = true, machineDescription = it.machineDescription ?: UiText(if (elliptical) R.string.ftms_desc_elliptical else R.string.ftms_desc_generic))
+        // Until the first data notification says otherwise, guess from the data characteristics
+        // offered, in the order 0x2ACD > 0x2ACE > 0x2AD1 > 0x2AD2 (the controller already closed
+        // the gate when 0x2ACD exists).
+        val guess = when {
+            link.characteristic(svc, BleUuids.FTMS_TREADMILL_DATA) != null -> MachineFamily.TREADMILL
+            link.characteristic(svc, BleUuids.FTMS_CROSS_TRAINER_DATA) != null -> MachineFamily.ELLIPTICAL
+            link.characteristic(svc, BleUuids.FTMS_ROWER_DATA) != null -> MachineFamily.ROWER
+            link.characteristic(svc, BleUuids.FTMS_INDOOR_BIKE_DATA) != null -> MachineFamily.BIKE
+            else -> MachineFamily.UNKNOWN
         }
+        guess.typeCode?.let { reportMachineType(it, null) }
+        host.update {
+            it.copy(controlReady = true, machineDescription = it.machineDescription ?: UiText(describe(guess)))
+        }
+    }
+
+    private var familyFromData = false
+
+    /** The first data notification decides the family (req 2.1); a 0x2ACD one closes the gate. */
+    private fun onDataFamily(family: MachineFamily) {
+        if (familyFromData) return
+        familyFromData = true
+        if (host.state.machineType != family.typeCode) {
+            family.typeCode?.let { reportMachineType(it, null) }
+            host.update { it.copy(machineDescription = UiText(describe(family))) }
+            logRes(R.string.log_ftms_family, s(family.labelRes))
+        }
+        if (family == MachineFamily.TREADMILL && !host.state.readOnly) {
+            host.resolveFamily(MachineFamily.TREADMILL, R.string.reason_ftms_2acd)
+        }
+    }
+
+    private fun describe(family: MachineFamily): Int = when (family) {
+        MachineFamily.ELLIPTICAL -> R.string.ftms_desc_elliptical
+        MachineFamily.BIKE -> R.string.ftms_desc_bike
+        MachineFamily.ROWER -> R.string.ftms_desc_rower
+        MachineFamily.TREADMILL -> R.string.ftms_desc_treadmill
+        MachineFamily.UNKNOWN -> R.string.ftms_desc_generic
     }
 
     private fun onFeatures(v: ByteArray) {
@@ -144,8 +182,22 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
         if (handleStandardNotify(ch, value) || value.isEmpty()) return
         when (ch) {
             BleUuids.FTMS_CONTROL_POINT -> onControlResponse(value)
-            BleUuids.FTMS_CROSS_TRAINER_DATA -> parseCrossTrainer(value)
-            BleUuids.FTMS_INDOOR_BIKE_DATA -> parseIndoorBike(value)
+            BleUuids.FTMS_CROSS_TRAINER_DATA -> {
+                onDataFamily(MachineFamily.ELLIPTICAL)
+                parseCrossTrainer(value)
+            }
+            BleUuids.FTMS_INDOOR_BIKE_DATA -> {
+                onDataFamily(MachineFamily.BIKE)
+                parseIndoorBike(value)
+            }
+            BleUuids.FTMS_ROWER_DATA -> {
+                onDataFamily(MachineFamily.ROWER)
+                parseRower(value)
+            }
+            BleUuids.FTMS_TREADMILL_DATA -> {
+                onDataFamily(MachineFamily.TREADMILL)
+                parseTreadmill(value)
+            }
             BleUuids.FTMS_STATUS -> onMachineStatus(value)
             BleUuids.FTMS_TRAINING_STATUS -> if (value.size >= 2) logRes(R.string.log_ftms_training_status, value[1].u())
         }
@@ -184,58 +236,11 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
         }
     }
 
-    // ------------------------------------------------------------- data parsing
-
-    private class Part(val size: Int, val signed: Boolean, val resolution: Double, val key: String?)
-    private class Field(val bit: Int, val inverted: Boolean, val parts: List<Part>) {
-        val size get() = parts.sumOf { it.size }
-    }
-
-    private fun p(size: Int, key: String? = null, res: Double = 1.0, signed: Boolean = false) = Part(size, signed, res, key)
-
-    private val crossTrainerFields = listOf(
-        Field(0, true, listOf(p(2, "speed", 0.01))),
-        Field(1, false, listOf(p(2))),
-        Field(2, false, listOf(p(3, "distance"))),
-        Field(3, false, listOf(p(2, "cadence"), p(2))),
-        Field(4, false, listOf(p(2))),
-        Field(5, false, listOf(p(2), p(2))),
-        Field(6, false, listOf(p(2, signed = true), p(2, signed = true))),
-        Field(7, false, listOf(p(2, "resistance", 0.1, signed = true))),
-        Field(8, false, listOf(p(2, signed = true))),
-        Field(9, false, listOf(p(2, signed = true))),
-        Field(10, false, listOf(p(2, "energy"), p(2), p(1))),
-        Field(11, false, listOf(p(1, "hr"))),
-        Field(12, false, listOf(p(1))),
-        Field(13, false, listOf(p(2, "elapsed"))),
-        Field(14, false, listOf(p(2))),
-    )
-
-    private val indoorBikeFields = listOf(
-        Field(0, true, listOf(p(2, "speed", 0.01))),
-        Field(1, false, listOf(p(2))),
-        Field(2, false, listOf(p(2, "cadence", 0.5))),
-        Field(3, false, listOf(p(2))),
-        Field(4, false, listOf(p(3, "distance"))),
-        Field(5, false, listOf(p(2, "resistance", 1.0, signed = true))),
-        Field(6, false, listOf(p(2, signed = true))),
-        Field(7, false, listOf(p(2, signed = true))),
-        Field(8, false, listOf(p(2, "energy"), p(2), p(1))),
-        Field(9, false, listOf(p(1, "hr"))),
-        Field(10, false, listOf(p(1))),
-        Field(11, false, listOf(p(2, "elapsed"))),
-        Field(12, false, listOf(p(2))),
-    )
-
-    private fun present(fields: List<Field>, flags: Int) = fields.filter { f ->
-        val set = (flags shr f.bit) and 1 == 1
-        if (f.inverted) !set else set
-    }
+    // ------------------------------------------------------------- data parsing (tables in FtmsData)
 
     private fun parseCrossTrainer(v: ByteArray) {
         if (v.size < 2) return
-        val flags = v.u16le(0)
-        val fields = present(crossTrainerFields, flags)
+        val fields = FtmsData.present(FtmsData.crossTrainer, v.u16le(0))
         val body = fields.sumOf { it.size }
         val size = when (v.size) {
             2 + body -> 2
@@ -246,45 +251,56 @@ class FtmsProtocol(host: ProtocolHost) : MachineProtocol(host) {
             logRes(R.string.log_ftms_flag_size, size)
             crossTrainerFlagSize = size
         }
-        applyValues(decode(v, size, fields))
+        applyValues(FtmsData.decode(v, size, fields))
     }
 
     private fun parseIndoorBike(v: ByteArray) {
-        if (v.size < 2) return
-        applyValues(decode(v, 2, present(indoorBikeFields, v.u16le(0))))
+        if (v.size < 2) return logRejected(BleUuids.FTMS_INDOOR_BIKE_DATA, v)
+        applyValues(FtmsData.parse(v, FtmsData.indoorBike))
     }
 
-    private fun decode(v: ByteArray, flagSize: Int, fields: List<Field>): Map<String, Double> {
-        val out = HashMap<String, Double>()
-        var offset = flagSize
-        loop@ for (f in fields) {
-            for (part in f.parts) {
-                if (offset + part.size > v.size) break@loop
-                val raw = when (part.size) {
-                    1 -> if (part.signed) v[offset].toInt() else v[offset].u()
-                    2 -> if (part.signed) v.s16le(offset) else v.u16le(offset)
-                    3 -> v.u24le(offset)
-                    else -> 0
-                }
-                part.key?.let { out[it] = raw * part.resolution }
-                offset += part.size
-            }
-        }
-        return out
+    private fun parseRower(v: ByteArray) {
+        if (v.size < 2) return logRejected(BleUuids.FTMS_ROWER_DATA, v)
+        val m = FtmsData.parse(v, FtmsData.rower)
+        applySportData(
+            SportData(
+                strokeRate = m["strokeRate"],
+                strokes = m["strokes"],
+                distanceM = m["distance"],
+                kcal = energy(m),
+                heartRate = m["hr"]?.toInt(),
+            ),
+        )
     }
+
+    private fun parseTreadmill(v: ByteArray) {
+        if (v.size < 2) return logRejected(BleUuids.FTMS_TREADMILL_DATA, v)
+        val m = FtmsData.parse(v, FtmsData.treadmill)
+        applySportData(
+            SportData(
+                speedKmh = m["speed"],
+                distanceM = m["distance"],
+                incline = m["incline"],
+                kcal = energy(m),
+                heartRate = m["hr"]?.toInt(),
+            ),
+        )
+    }
+
+    /** Total energy; 0xFFFF means "not available" in FTMS. */
+    private fun energy(m: Map<String, Double>): Double? = m["energy"]?.takeIf { it < 65535 }
 
     private fun applyValues(m: Map<String, Double>) {
         m["resistance"]?.let { reportResistance(it.roundToInt()) }
-        m["cadence"]?.let { reportRpm(it) }
-        m["hr"]?.let { reportHeartRate(it.toInt()) }
         // Total distance / total energy are running counters; WorkoutTracker uses the increments.
-        host.update { s ->
-            s.copy(
-                deviceSpeedKmh = m["speed"] ?: s.deviceSpeedKmh,
-                deviceDistanceM = m["distance"] ?: s.deviceDistanceM,
-                // 0xFFFF means "not available" in FTMS.
-                deviceCalories = m["energy"]?.takeIf { it < 65535 } ?: s.deviceCalories,
-            )
-        }
+        applySportData(
+            SportData(
+                cadence = m["cadence"],
+                speedKmh = m["speed"],
+                distanceM = m["distance"],
+                kcal = energy(m),
+                heartRate = m["hr"]?.toInt(),
+            ),
+        )
     }
 }

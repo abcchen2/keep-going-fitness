@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keepgoing.elliptical.R
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.WorkoutStats
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -134,17 +135,30 @@ fun WorkoutSummary(
                         }
                     }
                     Row(Modifier.fillMaxWidth()) {
-                        SummaryMini(stringResource(R.string.summary_avg_rpm), "%.0f".format(stats.avgRpm), Modifier.weight(1f))
+                        // Movement average per machine family (spec multi-machine); avg resistance
+                        // only where the app sets it.
+                        when (stats.family) {
+                            MachineFamily.ROWER -> {
+                                SummaryMini(stringResource(R.string.metric_avg_stroke_rate), "%.0f".format(stats.avgRpm), Modifier.weight(1f))
+                                SummaryMini(stringResource(R.string.metric_strokes), stats.strokes.toString(), Modifier.weight(1f))
+                            }
+                            MachineFamily.TREADMILL ->
+                                SummaryMini(stringResource(R.string.metric_avg_speed), "%.1f".format(stats.avgRpm), Modifier.weight(1f))
+                            else ->
+                                SummaryMini(stringResource(R.string.summary_avg_rpm), "%.0f".format(stats.avgRpm), Modifier.weight(1f))
+                        }
                         SummaryMini(
                             stringResource(R.string.summary_avg_hr),
                             stats.avgHeartRate?.toString() ?: "—",
                             Modifier.weight(1f),
                         )
-                        SummaryMini(
-                            stringResource(R.string.summary_avg_resistance),
-                            "%.1f".format(stats.avgResistance),
-                            Modifier.weight(1f),
-                        )
+                        if (stats.family.controllable) {
+                            SummaryMini(
+                                stringResource(R.string.summary_avg_resistance),
+                                "%.1f".format(stats.avgResistance),
+                                Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

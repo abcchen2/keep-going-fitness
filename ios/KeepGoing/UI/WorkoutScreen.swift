@@ -26,13 +26,23 @@ struct WorkoutScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     TimerView(stats: stats, targetMinutes: targetMinutes)
-                    CadenceTargetBar(state: state, targetRpm: targetRpm, onTap: { showRpmTarget = true })
+                    MachineNotices(state: state)
+                    if state.family.controllable {
+                        CadenceTargetBar(state: state, targetRpm: targetRpm, onTap: { showRpmTarget = true })
+                    }
                     DarkCard(padding: 16) { LiveMetrics(stats: stats, state: state) }
                     if state.protocolKind == .demo {
                         DemoRow()
                     }
-                    ResistanceCard(state: state, onSet: { controller.setResistance($0) })
-                    ResistanceHints(state: state)
+                    if state.readOnly {
+                        // Treadmills: no resistance control at all, only the read-only notice (req 1.6).
+                        ReadOnlyNotice()
+                    } else if state.family == .rower {
+                        Hint(text: L("workout_rower_note")).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ResistanceCard(state: state, onSet: { controller.setResistance($0) })
+                        ResistanceHints(state: state)
+                    }
                 }
                 .padding(.bottom, 4)
             }
@@ -211,23 +221,97 @@ private struct RpmTargetSheet: View {
     }
 }
 
+/// Six live numbers; which six depends on the machine family (req 2.3, 4, 5.6).
 private struct LiveMetrics: View {
     let stats: WorkoutStats
     let state: MachineState
 
     var body: some View {
+        MetricGrid(items: items, columns: 3)
+    }
+
+    private var items: [MetricItem] {
         let now = monotonicMs()
-        let liveRpm = state.rpm.flatMap { $0 > 0 && now - state.rpmUpdatedAt <= 5000 ? $0 : nil }
+        func fresh(_ value: Double?, _ at: Int64) -> Double? {
+            guard let v = value, v > 0, now - at <= 5000 else { return nil }
+            return v
+        }
         let liveHr = state.heartRate.flatMap { now - state.heartRateUpdatedAt <= 5000 ? $0 : nil }
         let (distance, distanceUnit) = Format.distanceParts(stats.distanceM)
-        MetricGrid(items: [
-            MetricItem(label: L("metric_distance"), value: distance, unit: distanceUnit),
-            MetricItem(label: L("metric_calories"), value: Format.one(stats.calories), unit: L("unit_kcal")),
-            MetricItem(label: L("metric_speed"), value: Format.one(stats.speedKmh), unit: L("unit_kmh")),
-            MetricItem(label: L("metric_cadence"), value: liveRpm.map { Format.zero($0) } ?? "0", unit: L("unit_rpm")),
-            MetricItem(label: L("metric_burn_rate"), value: Format.one(stats.kcalPerMin), unit: L("unit_kcal_per_min")),
-            MetricItem(label: L("metric_heart_rate"), value: liveHr.map { String($0) }, unit: L("unit_bpm")),
-        ], columns: 3)
+        let distanceCell = MetricItem(label: L("metric_distance"),
+                                      value: stats.distanceSource == .notReported ? nil : distance, unit: distanceUnit)
+        let caloriesCell = MetricItem(label: L("metric_calories"),
+                                      value: stats.calorieSource == .notReported ? nil : Format.one(stats.calories),
+                                      unit: L("unit_kcal"))
+        let burnCell = MetricItem(label: L("metric_burn_rate"),
+                                  value: stats.calorieSource == .notReported ? nil : Format.one(stats.kcalPerMin),
+                                  unit: L("unit_kcal_per_min"))
+        let hrCell = MetricItem(label: L("metric_heart_rate"), value: liveHr.map { String($0) }, unit: L("unit_bpm"))
+        switch state.family {
+        case .rower:
+            return [
+                distanceCell,
+                caloriesCell,
+                MetricItem(label: L("metric_stroke_rate"),
+                           value: fresh(state.strokeRate, state.strokeRateUpdatedAt).map { Format.zero($0) } ?? "0",
+                           unit: L("unit_spm")),
+                MetricItem(label: L("metric_strokes"), value: String(stats.strokes), unit: nil),
+                burnCell,
+                hrCell,
+            ]
+        case .treadmill:
+            return [
+                distanceCell,
+                caloriesCell,
+                MetricItem(label: L("metric_speed"), value: Format.one(stats.speedKmh), unit: L("unit_kmh")),
+                MetricItem(label: L("metric_incline"), value: state.incline.map { Format.zero($0) }, unit: L("unit_percent")),
+                MetricItem(label: L("metric_step_rate"), value: state.stepRate.map { Format.zero($0) }, unit: L("unit_steps_per_min")),
+                hrCell,
+            ]
+        default:
+            return [
+                distanceCell,
+                caloriesCell,
+                MetricItem(label: L("metric_speed"), value: Format.one(stats.speedKmh), unit: L("unit_kmh")),
+                MetricItem(label: L("metric_cadence"),
+                           value: fresh(state.rpm, state.rpmUpdatedAt).map { Format.zero($0) } ?? "0",
+                           unit: L("unit_rpm")),
+                burnCell,
+                hrCell,
+            ]
+        }
+    }
+}
+
+/// Shown instead of the resistance card for treadmills (req 1.6).
+private struct ReadOnlyNotice: View {
+    var body: some View {
+        DarkCard(padding: 16) {
+            Text(L("workout_read_only_title")).font(.system(size: 16, weight: .semibold)).foregroundColor(Theme.warning)
+            Hint(text: L("workout_read_only"), color: Theme.text)
+        }
+    }
+}
+
+/// Emergency stop, machine error codes and "not supported yet" data.
+private struct MachineNotices: View {
+    let state: MachineState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch state.machineError {
+            case .emergencyStop?:
+                Hint(text: L("workout_emergency_stop"), color: Theme.error)
+            case .code(let code)?:
+                Hint(text: L("workout_machine_error", code), color: Theme.error)
+            case nil:
+                EmptyView()
+            }
+            if state.unsupportedData {
+                Hint(text: L("workout_unsupported"), color: Theme.warning)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -463,13 +547,17 @@ private struct DeviceDetails: View {
         if let fw = state.firmware { extra.append(L("label_firmware", fw)) }
         if let battery = state.battery, battery > 0 { extra.append(L("label_battery", battery)) }
         if !extra.isEmpty { out.append(extra.joined(separator: " · ")) }
-        let range = L("label_range", state.resistanceMin, state.resistanceMax, L(state.resistanceRangeSource))
-        if let mode = state.resistanceMode {
-            out.append(L("label_range_mode", range, L(ResistanceTables.modeText(mode))))
-        } else {
-            out.append(range)
+        if state.resistanceControllable {
+            let range = L("label_range", state.resistanceMin, state.resistanceMax, L(state.resistanceRangeSource))
+            if let mode = state.resistanceMode {
+                out.append(L("label_range_mode", range, L(ResistanceTables.modeText(mode))))
+            } else {
+                out.append(range)
+            }
+            out.append(L("label_machine_feedback", state.reportedResistance.map { String($0) } ?? "—"))
+        } else if state.readOnly {
+            out.append(L("workout_read_only_title"))
         }
-        out.append(L("label_machine_feedback", state.reportedResistance.map { String($0) } ?? "—"))
         if let run = state.machineRunState { out.append(L("label_machine_state", L(run))) }
         out.append(L("label_sources", L(stats.distanceSource.labelKey), L(stats.calorieSource.labelKey)))
         return out

@@ -3,17 +3,19 @@
 ```
 app/src/main/java/com/keepgoing/elliptical/
   EllipticalController.kt   scan / connect / reconnect / protocol choice / demo mode
-  ble/                      GattLink (serialized GATT), UUIDs, byte helpers
-  protocol/                 one MachineProtocol per control box + DemoMachine + tables
+  ble/                      GattLink (serialized GATT), WriteGate (treadmill safety), UUIDs, byte helpers
+  protocol/                 one MachineProtocol per control box + DemoMachine + tables + Frames (pure parsers)
   workout/                  WorkoutTracker (1 Hz loop), CalorieModel (official formulas)
   model/                    MachineState, settings, enums
   ui/                       Compose screens and theme
-docs/                       PROTOCOL.md (zh), PROTOCOL.en.md (en), KIRO_USAGE.md
+app/src/test/               JVM unit tests (WriteGate, Frames, MachineFamily); run by scripts/check.ps1
+docs/                       PROTOCOL.md (zh), PROTOCOL.en.md (en), TESTING(.zh-CN).md, KIRO_USAGE.md
 .kiro/                      specs, steering, hooks
 ```
 
-- New machine families: add a `MachineProtocol` subclass, register it in `ProtocolDetector`,
-  document bytes in both PROTOCOL files.
+- New control boards: add a `MachineProtocol` subclass, register it in `ProtocolDetector`,
+  document bytes in both PROTOCOL files. Machine families (elliptical, bike, rower, treadmill)
+  are handled inside each protocol; pure frame layouts go into `Frames.kt` with a unit test.
 - New user-visible features: start with a spec in `.kiro/specs/<feature>/`.
 - Settings live in `AppSettings` (SharedPreferences), read on demand.
 

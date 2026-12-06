@@ -2,8 +2,8 @@
 <!-- Default (English). Chinese translation: values-zh/strings.xml. Keep both files in the same order.
      The iOS app (ios/) uses these files too: scripts/gen-ios-strings.ps1 converts them. -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Keep Going Elliptical</string>
-    <string name="app_subtitle">Control your elliptical directly over Bluetooth, no login needed</string>
+    <string name="app_name">Keep Going</string>
+    <string name="app_subtitle">Control Mobi fitness machines directly · no login</string>
 
     <!-- Connection phase -->
     <string name="phase_idle">Not connected</string>
@@ -18,7 +18,7 @@
     <string name="protocol_v1">Mobi 1.0 protocol (FFE0, 0xAB frames)</string>
     <string name="protocol_huantong">HuanTong protocol (FFF0, 1 Hz keep-alive)</string>
     <string name="protocol_ftms">FTMS (0x1826, Mobi variant)</string>
-    <string name="protocol_demo">Demo: simulated elliptical, no real device</string>
+    <string name="protocol_demo">Demo: simulated machine, no real device</string>
     <string name="choice_auto">Auto-detect</string>
     <string name="choice_v2">Force Mobi 2.0</string>
     <string name="choice_v1">Force Mobi 1.0</string>
@@ -36,7 +36,7 @@
     <string name="calorie_old">Official old formula (runs high at high levels)</string>
     <string name="status_idle">Not started</string>
     <string name="status_running">Running</string>
-    <string name="status_auto_paused">Auto-paused (not pedalling)</string>
+    <string name="status_auto_paused">Auto-paused (no movement)</string>
     <string name="status_paused">Paused</string>
     <string name="status_finished">Finished</string>
     <string name="source_none" translatable="false">—</string>
@@ -54,7 +54,7 @@
 
     <!-- Machine types and resistance modes -->
     <string name="type_rowing">Rower</string>
-    <string name="type_bike">Spin bike</string>
+    <string name="type_bike">Bike</string>
     <string name="type_elliptical">Elliptical</string>
     <string name="type_treadmill">Treadmill</string>
     <string name="type_unknown">Unknown type (%1$d)</string>
@@ -69,8 +69,8 @@
     <string name="ht_desc_bike">Bike (HuanTong board)</string>
     <string name="ftms_desc_elliptical">FTMS elliptical</string>
     <string name="ftms_desc_generic">FTMS fitness machine</string>
-    <string name="demo_desc">Simulated elliptical (Demo)</string>
-    <string name="v1_waiting_frame">Waiting for a status frame (pedal the elliptical)</string>
+    <string name="demo_desc">Simulated %1$s (demo)</string>
+    <string name="v1_waiting_frame">Waiting for a status frame (start exercising on the machine)</string>
     <string name="run_stopped">Stopped</string>
     <string name="run_running">Running</string>
     <string name="run_paused">Paused</string>
@@ -81,7 +81,7 @@
     <string name="err_disconnected">Connection lost</string>
 
     <!-- Toasts -->
-    <string name="toast_need_permission">Bluetooth permission is needed to connect to the elliptical</string>
+    <string name="toast_need_permission">Bluetooth permission is needed to connect to the machine</string>
     <string name="toast_enable_bt">Please turn on Bluetooth in system settings</string>
 
     <!-- Main screen: status -->
@@ -101,7 +101,7 @@
     <string name="label_range_mode">%1$s · official flag: %2$s</string>
     <string name="hint_setting_up">Device is initialising; changes are sent once it is ready</string>
     <string name="hint_huantong">The HuanTong board does not report resistance back. This app resends the current level every second (like the official app), so keep it in the foreground.</string>
-    <string name="hint_v1">A 1.0 box needs a status frame first. Pedal a few strokes.</string>
+    <string name="hint_v1">A 1.0 box needs a status frame first. Exercise for a few seconds.</string>
 
     <!-- Main screen: workout -->
     <string name="card_workout">This workout · %1$s</string>
@@ -122,7 +122,7 @@
     <string name="action_finish">Finish</string>
     <string name="action_close">Close</string>
     <string name="action_new_workout">New workout</string>
-    <string name="hint_auto_start">The timer starts when you start pedalling and pauses itself when you stop for a while.</string>
+    <string name="hint_auto_start">The timer starts when you start exercising and pauses itself when you stop for a while.</string>
     <string name="hint_hr_grip">Hold the handlebar grips to measure heart rate.</string>
     <string name="label_machine_state">Machine state: %1$s</string>
     <string name="unit_km">%1$.2f km</string>
@@ -131,7 +131,7 @@
     <!-- Main screen: demo -->
     <string name="card_demo">Demo mode</string>
     <string name="hint_demo">This is a simulated elliptical: cadence follows resistance, heart rate rises with effort, and resistance is echoed after 300 ms. Turn off \"Pedalling\" to see auto-pause.</string>
-    <string name="label_pedalling">Pedalling</string>
+    <string name="label_pedalling">Exercising</string>
 
     <!-- Main screen: history -->
     <string name="card_history">Workout history</string>
@@ -160,7 +160,7 @@
     <string name="settings_weight">Weight kg (needed by HuanTong boards and the old formula)</string>
     <string name="settings_max_override">Max resistance override (0 = from device / official table)</string>
     <string name="settings_calorie_factor">Calorie factor in percent (30–200, for calibration, default 100)</string>
-    <string name="settings_auto_pause">Seconds without pedalling before auto-pause (0 = never, official 60)</string>
+    <string name="settings_auto_pause">Seconds without movement before auto-pause (0 = never, official 60)</string>
     <string name="action_save">Save</string>
     <string name="settings_auto_reconnect">Reconnect automatically</string>
     <string name="settings_verbose">Log every notification frame (debugging)</string>
@@ -246,7 +246,7 @@
     <string name="log_v1_frame">Status frame: type=%1$d sub type=%2$d (%3$s) raw=%4$s</string>
     <string name="log_v1_sending_queued">Status frame received, sending queued level %1$d</string>
     <string name="err_no_ffe3">No FFE3, cannot set resistance</string>
-    <string name="log_v1_queued">No status frame yet; level %1$d will be sent when one arrives (pedal to wake the box)</string>
+    <string name="log_v1_queued">No status frame yet; level %1$d will be sent when one arrives (exercise to wake the box)</string>
 
     <!-- Log: HuanTong -->
     <string name="log_ht_no_fff1">No FFF1 notify characteristic, starting the keep-alive directly</string>
@@ -277,17 +277,85 @@
     <string name="log_ftms_flag_size">2ACE flags size adjusted to %1$d bytes from the payload</string>
 
     <!-- Log: demo -->
-    <string name="log_demo_started">Demo mode started: simulated cadence, heart rate and resistance read-back, no Bluetooth</string>
+    <string name="log_demo_started">Demo mode started: simulated %1$s, no Bluetooth</string>
 
     <!-- Log: workout -->
     <string name="log_workout_started">Workout started</string>
     <string name="log_workout_paused">Workout paused</string>
     <string name="log_workout_resumed">Workout resumed</string>
     <string name="log_workout_finished">Workout finished: %1$d s, %2$.0f m, %3$.1f kcal</string>
-    <string name="log_auto_start">Pedalling detected, timer started automatically</string>
-    <string name="log_auto_resume">Pedalling again, timer resumed</string>
+    <string name="log_auto_start">Movement detected, timer started automatically</string>
+    <string name="log_auto_resume">Moving again, timer resumed</string>
     <string name="log_disconnect_pause">Device disconnected, workout auto-paused</string>
-    <string name="log_idle_pause">No pedalling for %1$d s, auto-paused</string>
+    <string name="log_idle_pause">No movement for %1$d s, auto-paused</string>
+
+    <!-- Machine families, treadmill safety and volunteer logs (spec multi-machine) -->
+    <string name="type_generic">Fitness machine</string>
+    <string name="metric_stroke_rate">Stroke rate</string>
+    <string name="metric_step_rate">Step rate</string>
+    <string name="metric_strokes">Strokes</string>
+    <string name="metric_incline">Incline</string>
+    <string name="metric_avg_stroke_rate">Avg stroke rate</string>
+    <string name="metric_avg_speed">Avg speed</string>
+    <string name="unit_spm" translatable="false">spm</string>
+    <string name="unit_steps_per_min">steps/min</string>
+    <string name="unit_percent" translatable="false">%</string>
+    <string name="source_not_reported">not reported by the machine</string>
+    <string name="demo_device_name">Demo %1$s</string>
+    <string name="ftms_desc_bike">FTMS bike</string>
+    <string name="ftms_desc_rower">FTMS rower</string>
+    <string name="ftms_desc_treadmill">FTMS treadmill</string>
+    <string name="home_demo_title">Demo mode: pick a machine</string>
+    <string name="workout_read_only_title">Read-only</string>
+    <string name="workout_read_only">This app only records treadmill data and never controls the treadmill. Use the treadmill\'s own buttons and safety key.</string>
+    <string name="workout_rower_note">Set the rower\'s resistance on the machine itself. The app records your workout.</string>
+    <string name="workout_unsupported">This rower\'s data format is not supported yet. Please copy the log (Settings → Copy log) and post it so support can be added.</string>
+    <string name="workout_emergency_stop">Emergency stop: the safety key is out</string>
+    <string name="workout_machine_error">Machine error code %1$d</string>
+    <string name="stat_avg_spm">Avg stroke rate %1$.0f</string>
+    <string name="stat_avg_speed">Avg speed %1$.1f km/h</string>
+    <string name="stat_strokes">Strokes %1$d</string>
+    <string name="raw_read_only">A treadmill is connected: the app writes nothing to it</string>
+    <string name="log_write_blocked">Write blocked: %1$s (treadmill, this app never controls it)</string>
+    <string name="log_gate_closed">Treadmill detected (%1$s): read-only, every write to the machine is blocked</string>
+    <string name="log_gate_open">Machine family %1$s (%2$s): writes allowed, held writes sent: %3$d</string>
+    <string name="log_gate_pending">Writes are held until the machine reports its type (treadmill check)</string>
+    <string name="log_gate_pending_forced">%1$s is forced on a 2.0 / 1.0 box: writes stay held, only the box\'s own type report can rule out a treadmill</string>
+    <string name="reason_session">already a treadmill in this session</string>
+    <string name="reason_name">device name MB-MTH / MB-T</string>
+    <string name="reason_remembered">remembered as a treadmill</string>
+    <string name="reason_ftms_2acd">FTMS Treadmill Data 0x2ACD</string>
+    <string name="reason_no_type_report">no treadmill evidence, this board has no type report</string>
+    <string name="reason_8802">0x8802 device type</string>
+    <string name="reason_no_8802">no 0x8802, type unknown</string>
+    <string name="reason_8802_failed">0x8802 read failed, type unknown</string>
+    <string name="reason_v1_frame">1.0 status frame</string>
+    <string name="reason_v1_ad">1.0 step frame AD</string>
+    <string name="reason_v1_ae">1.0 fold frame AE</string>
+    <string name="reason_demo">demo mode</string>
+    <string name="log_v2_machine_type">8803 machine type: %1$s</string>
+    <string name="log_v2_no_sport_type">No 0x8802 characteristic, device type unknown</string>
+    <string name="log_rower_unsupported">This rower only sends stroke intervals, which this app cannot turn into strokes yet. The raw frames are logged; please share the log.</string>
+    <string name="log_treadmill_emergency">Treadmill emergency stop (safety key)</string>
+    <string name="log_machine_error">Machine error code %1$d</string>
+    <string name="log_frame_rejected">Frame not understood %1$s: %2$s</string>
+    <string name="log_first_frame">Frame %1$s #%2$d: %3$s</string>
+    <string name="log_v1_fold_state">Treadmill fold state: %1$d</string>
+    <string name="log_ftms_read_only">Treadmill: control point 0x2AD9 is not used, not even Request Control</string>
+    <string name="log_ftms_family">FTMS machine family from the first data notification: %1$s</string>
+    <string name="log_resistance_not_sent">Resistance not sent: %1$s (not controlled by this app)</string>
+    <string name="log_command_not_sent">%1$s not sent: treadmill, the app only records</string>
+    <string name="logsum_title">=== Log summary (post it together with the log) ===</string>
+    <string name="logsum_app">App: %1$s %2$s</string>
+    <string name="logsum_platform">Platform: %1$s</string>
+    <string name="logsum_device">Device: %1$s (%2$s)</string>
+    <string name="logsum_services">Services: %1$s</string>
+    <string name="logsum_protocol">Protocol: %1$s</string>
+    <string name="logsum_family">Machine family: %1$s, %2$s</string>
+    <string name="logsum_read_only">read-only (no writes)</string>
+    <string name="logsum_controllable">writes allowed</string>
+    <string name="logsum_type">Type / sub type: %1$s / %2$s</string>
+    <string name="logsum_v2">2.0 box 0x8801 upload mode: %1$s, 0x8803: %2$s</string>
 
     <!-- Bottom navigation (official app structure) -->
     <string name="nav_home">Home</string>
@@ -357,7 +425,7 @@
     <string name="summary_distance">Distance</string>
     <string name="summary_view_history">View workout records</string>
     <string name="action_share">Share now</string>
-    <string name="share_text">I just finished a free ride on Keep Going Elliptical: %1$s, %2$s, %3$.0f kcal burned, avg cadence %4$.0f rpm.</string>
+    <string name="share_text">I just finished a workout on Keep Going: %1$s, %2$s, %3$.0f kcal burned, avg cadence %4$.0f rpm.</string>
     <string name="summary_avg_rpm">Avg cadence</string>
     <string name="summary_avg_hr">Avg heart rate</string>
     <string name="summary_avg_resistance">Avg resistance</string>
@@ -487,7 +555,7 @@
     <string name="action_save_record">Save record</string>
     <string name="action_discard">Don\'t save</string>
     <string name="action_done">Done</string>
-    <string name="ios_bt_usage" tools:ignore="UnusedResources">Connects to your Mobi elliptical over Bluetooth to set the resistance and read workout data.</string>
+    <string name="ios_bt_usage" tools:ignore="UnusedResources">Connects to your Mobi fitness machine over Bluetooth to read workout data and, on ellipticals and bikes, to set the resistance.</string>
     <string name="ios_open_settings" tools:ignore="UnusedResources">Open Settings</string>
     <string name="ios_unknown_peripheral" tools:ignore="UnusedResources">iOS no longer knows the last device, scanning instead. Tap it in the list.</string>
     <string name="ios_connect_timeout" tools:ignore="UnusedResources">No answer from the device within 15 s</string>

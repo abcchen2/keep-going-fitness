@@ -13,6 +13,10 @@ protocol ProtocolHost: AnyObject {
     @discardableResult
     func postDelayed(_ delayMs: Int, _ block: @escaping () -> Void) -> DispatchWorkItem
     func cancel(_ item: DispatchWorkItem)
+    /// The protocol learned the machine family (spec multi-machine, req 1.3). treadmill closes the
+    /// write gate for good, marks the session read-only and remembers the peripheral; any other
+    /// family opens the gate and releases the held writes. `reasonKey` is a string key for the log.
+    func resolveFamily(_ family: MachineFamily, _ reasonKey: String)
 }
 
 class MachineProtocol {
@@ -167,6 +171,61 @@ class MachineProtocol {
             $0.machineType = type
             $0.subType = subType
         }
+    }
+
+    /// Rower stroke rate, strokes per minute.
+    func reportStrokeRate(_ spm: Double) {
+        guard spm >= 0, spm <= 100 else { return }
+        let now = monotonicMs()
+        host.update {
+            $0.strokeRate = spm
+            $0.strokeRateUpdatedAt = now
+        }
+    }
+
+    /// Values from one decoded data frame. Totals are stored as reported; the tracker uses their
+    /// increments. Heart rate 0 means no hand contact (see reportHeartRate).
+    func applySportData(_ d: SportData) {
+        if let c = d.cadence { reportRpm(c) }
+        if let spm = d.strokeRate { reportStrokeRate(spm) }
+        if let hr = d.heartRate { reportHeartRate(hr) }
+        let speed: Double? = d.speedKmh.flatMap { $0 >= 0 && $0 <= 40 ? $0 : nil }
+        let now = monotonicMs()
+        host.update { s in
+            if let speed {
+                s.deviceSpeedKmh = speed
+                s.speedUpdatedAt = now
+            }
+            if let v = d.distanceM { s.deviceDistanceM = v }
+            if let v = d.kcal { s.deviceCalories = v }
+            if let v = d.strokes { s.deviceStrokes = v }
+            if let v = d.incline { s.incline = v }
+            if let v = d.stepRate { s.stepRate = v }
+        }
+        if let code = d.errorCode { reportErrorCode(code) }
+    }
+
+    /// Treadmill error code (1.0 box frame byte 17); 0 = no error. Logged when it changes.
+    func reportErrorCode(_ code: Int) {
+        let current = host.state.machineError
+        if code == 0 {
+            if case .code(_)? = current { host.update { $0.machineError = nil } }
+            return
+        }
+        if current == MachineError.code(code) { return }
+        logRes("log_machine_error", code)
+        host.update { $0.machineError = .code(code) }
+    }
+
+    private var rejected: [CBUUID: Int] = [:]
+    private static let maxRejectedLogs = 20
+
+    /// A frame this protocol cannot interpret, logged in hex for volunteers (req 8.2). Capped at 20 per
+    /// characteristic so a stream of them cannot push everything else out of the log.
+    func logRejected(_ ch: CBUUID, _ value: [UInt8]) {
+        let n = (rejected[ch] ?? 0) + 1
+        rejected[ch] = n
+        if n <= MachineProtocol.maxRejectedLogs { logRes("log_frame_rejected", ch.shortName, value.hex) }
     }
 
     /// Device information, battery and heart rate, handled the same way for every protocol.

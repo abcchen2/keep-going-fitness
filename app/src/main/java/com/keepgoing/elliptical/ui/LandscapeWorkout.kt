@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.ConnectionPhase
+import com.keepgoing.elliptical.model.MachineError
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.WorkoutStats
 import com.keepgoing.elliptical.model.WorkoutStatus
@@ -97,6 +99,25 @@ fun LandscapeWorkout(
     var showRpmTarget by remember { mutableStateOf(false) }
     val paused = stats.status == WorkoutStatus.PAUSED || stats.status == WorkoutStatus.AUTO_PAUSED
     val level = state.reportedResistance ?: state.targetResistance
+    // Bikes, rowers and treadmills (spec multi-machine): the big number on the left is the
+    // family's movement signal, and resistance is only offered where the app may set it.
+    val family = state.family
+    val controllable = state.resistanceControllable
+    val liveMovement = when (family) {
+        MachineFamily.ROWER -> state.strokeRate?.takeIf { it > 0 && now - state.strokeRateUpdatedAt <= 5000 } ?: 0.0
+        MachineFamily.TREADMILL -> stats.speedKmh
+        else -> liveRpm
+    }
+    val movementLabel = when (family) {
+        MachineFamily.ROWER -> stringResource(R.string.metric_stroke_rate)
+        MachineFamily.TREADMILL -> stringResource(R.string.metric_speed)
+        else -> stringResource(R.string.metric_cadence)
+    }
+    val movementUnit = when (family) {
+        MachineFamily.ROWER -> stringResource(R.string.unit_spm)
+        MachineFamily.TREADMILL -> stringResource(R.string.unit_kmh)
+        else -> "rpm"
+    }
 
     Column(
         Modifier.fillMaxSize().background(SportBackground).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -163,48 +184,69 @@ fun LandscapeWorkout(
             }
         }
 
+        MachineNotices(state)
+
         // Middle: cadence | wave + target bars | resistance.
         Row(
             Modifier.fillMaxWidth().weight(1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.metric_cadence), color = SportTextSecondary, fontSize = 16.sp)
-                Text("%.0f".format(liveRpm), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold)
-                Text("rpm", color = SportTextSecondary, fontSize = 16.sp)
+                Text(movementLabel, color = SportTextSecondary, fontSize = 16.sp)
+                Text(
+                    if (family == MachineFamily.TREADMILL) "%.1f".format(liveMovement) else "%.0f".format(liveMovement),
+                    color = Color.White,
+                    fontSize = 64.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(movementUnit, color = SportTextSecondary, fontSize = 16.sp)
             }
             Column(
                 Modifier.weight(1.5f),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                WaveCurve(rpm = liveRpm, modifier = Modifier.size(210.dp))
+                WaveCurve(rpm = liveMovement, modifier = Modifier.size(210.dp))
                 Spacer(Modifier.height(10.dp))
-                TargetBar(
+                if (family == MachineFamily.ELLIPTICAL || family == MachineFamily.BIKE || family == MachineFamily.UNKNOWN) TargetBar(
                     progress = (liveRpm / targetRpm).toFloat().coerceIn(0f, 1f),
                     caption = stringResource(R.string.workout_standard_rpm) + " $targetRpm rpm · " + "%.0f".format(liveRpm),
                     onClick = { showRpmTarget = true },
                     modifier = Modifier.fillMaxWidth(0.85f),
                 )
                 Spacer(Modifier.height(8.dp))
-                TargetBar(
+                if (controllable) TargetBar(
                     progress = (level / state.resistanceMax.toFloat()).coerceIn(0f, 1f),
                     caption = stringResource(R.string.card_resistance) + " $level / ${state.resistanceMax}",
                     onClick = { adjusting = !adjusting },
                     modifier = Modifier.fillMaxWidth(0.85f),
                 )
             }
-            Column(
-                Modifier.weight(1f).clickable { adjusting = !adjusting },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(stringResource(R.string.card_resistance), color = SportTextSecondary, fontSize = 16.sp)
-                Text(level.toString(), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.hint_adjust_resistance), color = SportTextSecondary, fontSize = 13.sp)
+            if (controllable) {
+                Column(
+                    Modifier.weight(1f).clickable { adjusting = !adjusting },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(stringResource(R.string.card_resistance), color = SportTextSecondary, fontSize = 16.sp)
+                    Text(level.toString(), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.hint_adjust_resistance), color = SportTextSecondary, fontSize = 13.sp)
+                }
+            } else if (family == MachineFamily.ROWER) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.metric_strokes), color = SportTextSecondary, fontSize = 16.sp)
+                    Text(stats.strokes.toString(), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.workout_rower_note), color = SportTextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+            } else {
+                // Treadmills: read only, no control at all (spec multi-machine, req 1.6).
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.workout_read_only_title), color = SportYellow, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text(stringResource(R.string.workout_read_only), color = SportTextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
             }
         }
 
         // Resistance adjuster, shown when the resistance area is tapped.
-        if (adjusting) {
+        if (adjusting && controllable) {
             ResistanceAdjustRow(state = state, onSet = onSetResistance)
         }
 
@@ -213,11 +255,19 @@ fun LandscapeWorkout(
             Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                 .padding(vertical = 10.dp),
         ) {
-            BottomCell(
-                label = stringResource(R.string.card_resistance),
-                value = stringResource(R.string.workout_resistance_manual),
-                modifier = Modifier.weight(1f).clickable { adjusting = !adjusting },
-            )
+            if (controllable) {
+                BottomCell(
+                    label = stringResource(R.string.card_resistance),
+                    value = stringResource(R.string.workout_resistance_manual),
+                    modifier = Modifier.weight(1f).clickable { adjusting = !adjusting },
+                )
+            } else {
+                BottomCell(
+                    label = stringResource(R.string.metric_distance),
+                    value = formatDistance(stats.distanceM),
+                    modifier = Modifier.weight(1f),
+                )
+            }
             BottomCell(
                 label = stringResource(R.string.metric_time),
                 value = formatDuration(stats.activeSec),
@@ -433,5 +483,21 @@ private fun ResistanceAdjustRow(state: MachineState, onSet: (Int) -> Unit) {
                 modifier = Modifier.weight(1f),
             ) { Text("$p") }
         }
+    }
+}
+
+/** Emergency stop, machine error codes and "not supported yet" data (spec multi-machine). */
+@Composable
+private fun MachineNotices(state: MachineState) {
+    val text = when (val e = state.machineError) {
+        MachineError.EmergencyStop -> stringResource(R.string.workout_emergency_stop)
+        is MachineError.Code -> stringResource(R.string.workout_machine_error, e.code)
+        null -> null
+    }
+    if (text != null) {
+        Text(text, color = Color(0xFFFF8A80), fontSize = 14.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
+    if (state.unsupportedData) {
+        Text(stringResource(R.string.workout_unsupported), color = SportYellow, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
 }

@@ -77,14 +77,37 @@ private struct SummaryMetrics: View {
     let stats: WorkoutStats
 
     var body: some View {
+        MetricGrid(items: items, columns: 2)
+    }
+
+    private var items: [MetricItem] {
         let (distance, distanceUnit) = Format.distanceParts(stats.distanceM)
-        MetricGrid(items: [
-            MetricItem(label: L("metric_distance"), value: distance, unit: distanceUnit),
-            MetricItem(label: L("metric_calories"), value: Format.one(stats.calories), unit: L("unit_kcal")),
-            MetricItem(label: L("metric_avg_cadence"), value: Format.zero(stats.avgRpm), unit: L("unit_rpm")),
-            MetricItem(label: L("metric_avg_resistance"), value: Format.one(stats.avgResistance), unit: nil),
+        let totals = [
+            MetricItem(label: L("metric_distance"),
+                       value: stats.distanceSource == .notReported ? nil : distance, unit: distanceUnit),
+            MetricItem(label: L("metric_calories"),
+                       value: stats.calorieSource == .notReported ? nil : Format.one(stats.calories), unit: L("unit_kcal")),
+        ]
+        // Average movement signal and resistance per family (avg resistance only where the app sets it).
+        let family: [MetricItem]
+        switch stats.family {
+        case .rower:
+            family = [
+                MetricItem(label: L("metric_avg_stroke_rate"), value: Format.zero(stats.avgRpm), unit: L("unit_spm")),
+                MetricItem(label: L("metric_strokes"), value: String(stats.strokes), unit: nil),
+            ]
+        case .treadmill:
+            family = [MetricItem(label: L("metric_avg_speed"), value: Format.one(stats.avgRpm), unit: L("unit_kmh"))]
+        default:
+            family = [
+                MetricItem(label: L("metric_avg_cadence"), value: Format.zero(stats.avgRpm), unit: L("unit_rpm")),
+                MetricItem(label: L("metric_avg_resistance"), value: Format.one(stats.avgResistance), unit: nil),
+            ]
+        }
+        let heart = [
             MetricItem(label: L("metric_avg_hr"), value: stats.avgHeartRate.map { String($0) }, unit: L("unit_bpm")),
             MetricItem(label: L("metric_max_hr"), value: stats.maxHeartRate.map { String($0) }, unit: L("unit_bpm")),
-        ], columns: 2)
+        ]
+        return totals + family + heart
     }
 }

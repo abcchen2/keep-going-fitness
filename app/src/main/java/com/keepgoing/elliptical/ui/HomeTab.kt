@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -73,6 +74,7 @@ import com.keepgoing.elliptical.EllipticalController
 import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.FoundDevice
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.WorkoutRecord
 import java.util.Calendar
@@ -110,6 +112,7 @@ internal fun HomeTab(
     }
 
     var showHelp by remember { mutableStateOf(false) }
+    var pickDemo by remember { mutableStateOf(false) }
     var showCustomTarget by remember { mutableStateOf(false) }
 
     val connected = state.phase == ConnectionPhase.READY ||
@@ -180,7 +183,7 @@ internal fun HomeTab(
                 }
                 item {
                     OutlinedButton(
-                        onClick = { controller.startDemo() },
+                        onClick = { pickDemo = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(28.dp),
@@ -245,12 +248,15 @@ internal fun HomeTab(
                     }
                 }
                 item {
-                    DemoHintCard(onDemo = { controller.startDemo() })
+                    DemoHintCard(onDemo = { pickDemo = true })
                 }
             }
         }
     }
 
+    if (pickDemo) {
+        DemoPicker(onPick = { pickDemo = false; controller.startDemo(it) }, onDismiss = { pickDemo = false })
+    }
     if (showHelp) {
         HelpDialog(onDismiss = { showHelp = false })
     }
@@ -825,6 +831,36 @@ private fun HelpDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.home_got_it)) }
+        },
+    )
+}
+
+/** Demo mode for each family; the elliptical comes first (spec multi-machine, req 7.1). */
+@Composable
+private fun DemoPicker(onPick: (MachineFamily) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SportSurfaceVariant,
+        title = { Text(stringResource(R.string.home_demo_title), color = Color.White) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(MachineFamily.ELLIPTICAL, MachineFamily.BIKE, MachineFamily.ROWER, MachineFamily.TREADMILL).forEach { f ->
+                    Text(
+                        stringResource(f.labelRes),
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SportBackground)
+                            .clickable { onPick(f) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close), color = SportYellow) }
         },
     )
 }

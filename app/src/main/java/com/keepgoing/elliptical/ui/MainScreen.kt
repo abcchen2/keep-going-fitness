@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.keepgoing.elliptical.EllipticalController
 import com.keepgoing.elliptical.R
 import com.keepgoing.elliptical.model.ConnectionPhase
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.WorkoutRecord
 import com.keepgoing.elliptical.model.WorkoutStats
@@ -667,13 +668,25 @@ internal fun HistoryCard(history: List<WorkoutRecord>, onClear: () -> Unit) {
                     ),
                     fontWeight = FontWeight.Medium,
                 )
-                Text(
-                    listOfNotNull(
+                // Machine family first, then the family's movement average (spec multi-machine, req 6.4).
+                val movement = when (r.family) {
+                    MachineFamily.ROWER -> listOfNotNull(
+                        r.strokes?.let { stringResource(R.string.stat_strokes, it) },
+                        stringResource(R.string.stat_avg_spm, r.avgRpm),
+                    )
+                    MachineFamily.TREADMILL -> listOf(stringResource(R.string.stat_avg_speed, r.avgRpm))
+                    else -> listOf(
                         stringResource(R.string.stat_avg_rpm, r.avgRpm),
                         stringResource(R.string.stat_avg_resistance, r.avgResistance),
-                        r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
-                        r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
-                    ).joinToString(" · "),
+                    )
+                }
+                Text(
+                    (
+                        listOf(stringResource(r.family.labelRes)) + movement + listOfNotNull(
+                            r.avgHeartRate?.let { stringResource(R.string.stat_avg_hr, it) },
+                            r.maxHeartRate?.let { stringResource(R.string.stat_max_hr, it) },
+                        )
+                        ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = SportTextSecondary,
                 )

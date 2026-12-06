@@ -49,12 +49,17 @@ enum ResistanceTables {
         }
     }
 
+    /// Bike sub types, V2Handler 0x8802 (4.5.17). The 1.0 box only knows 1 and 18..23, which give the
+    /// same values. jadx folds the branches for 23, 25 and 33 ambiguously; the values follow the
+    /// assignments made inside each branch.
     private static func bike(_ subType: Int) -> Caps {
         switch subType {
         case 1: return Caps(mode: 0, max: 24)
         case 18, 23: return Caps(mode: 3, max: 24)
         case 19, 20, 22: return Caps(mode: 2, max: 32)
-        case 21: return Caps(mode: 3, max: 32)
+        case 21, 24, 32: return Caps(mode: 3, max: 32)
+        case 25: return Caps(mode: 0, max: 24)
+        case 33: return Caps(mode: 2, max: 8)
         default: return Caps(mode: 0, max: 24)
         }
     }
@@ -79,21 +84,37 @@ enum ResistanceTables {
         }
     }
 
-    /// Elliptical model names by sub type.
-    static func ellipticalModel(_ subType: Int) -> String? {
-        switch subType {
-        case 18: return "MEH3205"
-        case 19: return "MEH3204"
-        case 20: return "MEH3201"
+    /// Known model numbers by machine type and sub type; anything else falls back to "sub type N".
+    static func model(_ type: Int, _ subType: Int) -> String? {
+        switch (type, subType) {
+        case (typeElliptical, 18): return "MEH3205"
+        case (typeElliptical, 19): return "MEH3204"
+        case (typeElliptical, 20): return "MEH3201"
+        case (typeElliptical, 22): return "MEH3206"
+        case (typeBike, 19): return "MBH3204"
+        case (typeBike, 20): return "MBH3203"
+        case (typeBike, 21): return "MBH3205"
+        case (typeBike, 22): return "MBH3206"
+        case (typeBike, 23): return "MBH3201"
+        case (typeBike, 24): return "MBH3208"
+        case (typeBike, 25): return "MBH2201"
+        case (typeBike, 33): return "MBH3207"
+        case (typeRowing, 7): return "MRH3208"
+        case (typeRowing, 8): return "MRH3204"
+        case (typeRowing, 9): return "MRH1105A"
+        case (typeRowing, 10): return "MRH3202"
+        case (typeTreadmill, 18): return "MTH0202-5"
+        case (typeTreadmill, 19): return "MTH0201"
+        case (typeTreadmill, 20): return "MTH0203"
         default: return nil
         }
     }
 
-    /// "Elliptical MEH3204" / "Spin bike, sub type 21", localised.
+    /// "Elliptical MEH3204" / "Bike, sub type 18", localised.
     static func describe(_ type: Int, _ subType: Int) -> UiText {
         let name = typeName(type)
-        if type == typeElliptical, let model = ellipticalModel(subType) {
-            return UiText("machine_desc_model", name, model)
+        if let modelName = Self.model(type, subType) {
+            return UiText("machine_desc_model", name, modelName)
         }
         return UiText("machine_desc_subtype", name, subType)
     }

@@ -8,8 +8,12 @@ import com.keepgoing.elliptical.ble.BleUuids
 import com.keepgoing.elliptical.ble.GattLink
 import com.keepgoing.elliptical.ble.u
 import com.keepgoing.elliptical.ble.u16le
+import com.keepgoing.elliptical.ble.shortName
+import com.keepgoing.elliptical.ble.toHex
 import com.keepgoing.elliptical.model.AppSettings
 import com.keepgoing.elliptical.model.ConnectionPhase
+import com.keepgoing.elliptical.model.MachineError
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.WorkoutCommand
@@ -27,6 +31,13 @@ interface ProtocolHost {
     fun log(line: String)
     fun postDelayed(delayMs: Long, block: () -> Unit): Runnable
     fun cancel(r: Runnable)
+
+    /**
+     * The protocol learned the machine family (spec multi-machine, req 1.3). TREADMILL closes the
+     * write gate for good, marks the session read-only and remembers the address; any other family
+     * opens the gate and releases the held writes. [reason] is a string resource for the log.
+     */
+    fun resolveFamily(family: MachineFamily, @StringRes reason: Int)
 }
 
 abstract class MachineProtocol(protected val host: ProtocolHost) {
@@ -161,6 +172,61 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
         host.update { it.copy(machineType = type, subType = subType) }
     }
 
+    /** Rower stroke rate, strokes per minute. */
+    protected fun reportStrokeRate(spm: Double) {
+        if (spm >= 0 && spm <= 100) {
+            host.update { it.copy(strokeRate = spm, strokeRateUpdatedAt = SystemClock.elapsedRealtime()) }
+        }
+    }
+
+    /**
+     * Values from one decoded data frame. Totals are stored as reported; the tracker uses their
+     * increments. Heart rate 0 means no hand contact (see [reportHeartRate]).
+     */
+    protected fun applySportData(d: SportData) {
+        d.cadence?.let { reportRpm(it) }
+        d.strokeRate?.let { reportStrokeRate(it) }
+        d.heartRate?.let { reportHeartRate(it) }
+        val speed = d.speedKmh?.takeIf { it in 0.0..40.0 }
+        val now = SystemClock.elapsedRealtime()
+        host.update { s ->
+            s.copy(
+                deviceSpeedKmh = speed ?: s.deviceSpeedKmh,
+                speedUpdatedAt = if (speed != null) now else s.speedUpdatedAt,
+                deviceDistanceM = d.distanceM ?: s.deviceDistanceM,
+                deviceCalories = d.kcal ?: s.deviceCalories,
+                deviceStrokes = d.strokes ?: s.deviceStrokes,
+                incline = d.incline ?: s.incline,
+                stepRate = d.stepRate ?: s.stepRate,
+            )
+        }
+        d.errorCode?.let { reportErrorCode(it) }
+    }
+
+    /** Treadmill error code (1.0 box frame byte 17); 0 = no error. Logged when it changes. */
+    protected fun reportErrorCode(code: Int) {
+        val current = host.state.machineError
+        if (code == 0) {
+            if (current is MachineError.Code) host.update { it.copy(machineError = null) }
+            return
+        }
+        if (current == MachineError.Code(code)) return
+        logRes(R.string.log_machine_error, code)
+        host.update { it.copy(machineError = MachineError.Code(code)) }
+    }
+
+    private val rejected = HashMap<UUID, Int>()
+
+    /**
+     * A frame this protocol cannot interpret, logged in hex for volunteers (req 8.2). Capped at
+     * [MAX_REJECTED_LOGS] per characteristic so a stream of them cannot push everything else out of the log.
+     */
+    protected fun logRejected(ch: UUID, value: ByteArray) {
+        val n = (rejected[ch] ?: 0) + 1
+        rejected[ch] = n
+        if (n <= MAX_REJECTED_LOGS) logRes(R.string.log_frame_rejected, ch.shortName(), value.toHex())
+    }
+
     /** Device information, battery and heart rate, handled the same way for every protocol. */
     protected fun setupStandardServices() {
         for (id in listOf(BleUuids.CHAR_MODEL_NUMBER, BleUuids.CHAR_FIRMWARE)) {
@@ -210,6 +276,8 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
     }
 
     private companion object {
+        const val MAX_REJECTED_LOGS = 20
+
         /** Heart rate is stale after this long without a valid reading. */
         const val HR_STALE_MS = 10_000L
         /** Minimum gap between two watchdog re-subscriptions. */

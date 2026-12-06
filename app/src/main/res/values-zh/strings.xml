@@ -2,8 +2,8 @@
 <!-- 中文。默认（英文）在 values/strings.xml，两份文件保持同样的顺序。
      iOS 版（ios/）也使用这两份文件，由 scripts/gen-ios-strings.ps1 转换。 -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">椭圆机续命</string>
-    <string name="app_subtitle">Keep Going Elliptical · 无需登录，直连椭圆机调阻力</string>
+    <string name="app_name">健身器续命</string>
+    <string name="app_subtitle">直连莫比健身器材 · 无需登录</string>
 
     <!-- 连接状态 -->
     <string name="phase_idle">未连接</string>
@@ -18,7 +18,7 @@
     <string name="protocol_v1">莫比 1.0 协议 (FFE0, 0xAB 帧)</string>
     <string name="protocol_huantong">环通协议 (FFF0, 每秒心跳)</string>
     <string name="protocol_ftms">FTMS 标准协议 (0x1826, 莫比变体)</string>
-    <string name="protocol_demo">演示模式 Demo：模拟椭圆机，未连接真实设备</string>
+    <string name="protocol_demo">演示模式 Demo：模拟器材，未连接真实设备</string>
     <string name="choice_auto">自动识别</string>
     <string name="choice_v2">强制 莫比 2.0</string>
     <string name="choice_v1">强制 莫比 1.0</string>
@@ -36,7 +36,7 @@
     <string name="calorie_old">官方老算法（高阻力时偏高）</string>
     <string name="status_idle">未开始</string>
     <string name="status_running">运动中</string>
-    <string name="status_auto_paused">自动暂停（没有踩动）</string>
+    <string name="status_auto_paused">自动暂停（没有运动）</string>
     <string name="status_paused">已暂停</string>
     <string name="status_finished">已结束</string>
     <string name="source_machine">机器上报</string>
@@ -53,7 +53,7 @@
 
     <!-- 机型与阻力模式 -->
     <string name="type_rowing">划船机</string>
-    <string name="type_bike">动感单车</string>
+    <string name="type_bike">健身车</string>
     <string name="type_elliptical">椭圆机</string>
     <string name="type_treadmill">跑步机</string>
     <string name="type_unknown">未知类型(%1$d)</string>
@@ -67,8 +67,8 @@
     <string name="ht_desc_bike">单车 (环通主板)</string>
     <string name="ftms_desc_elliptical">FTMS 椭圆机</string>
     <string name="ftms_desc_generic">FTMS 健身设备</string>
-    <string name="demo_desc">模拟椭圆机 (Demo)</string>
-    <string name="v1_waiting_frame">等待设备状态帧（请踩动椭圆机）</string>
+    <string name="demo_desc">模拟%1$s（演示）</string>
+    <string name="v1_waiting_frame">等待设备状态帧（请在器材上开始运动）</string>
     <string name="run_stopped">停止</string>
     <string name="run_running">运行</string>
     <string name="run_paused">暂停</string>
@@ -79,7 +79,7 @@
     <string name="err_disconnected">连接已断开</string>
 
     <!-- 提示 -->
-    <string name="toast_need_permission">需要蓝牙权限才能连接椭圆机</string>
+    <string name="toast_need_permission">需要蓝牙权限才能连接器材</string>
     <string name="toast_enable_bt">请先在系统设置中打开蓝牙</string>
 
     <!-- 主界面：状态 -->
@@ -99,7 +99,7 @@
     <string name="label_range_mode">%1$s · 官方标记: %2$s</string>
     <string name="hint_setting_up">设备初始化中，调节会在就绪后发送</string>
     <string name="hint_huantong">环通主板没有阻力回读，本 App 每秒发送一次当前档位（与官方一致），请保持 App 在前台。</string>
-    <string name="hint_v1">1.0 盒子需要先收到机器状态帧，请踩动几圈椭圆机。</string>
+    <string name="hint_v1">1.0 盒子需要先收到机器状态帧，请先运动几秒钟。</string>
 
     <!-- 主界面：锻炼 -->
     <string name="card_workout">本次锻炼 · %1$s</string>
@@ -120,7 +120,7 @@
     <string name="action_finish">结束</string>
     <string name="action_close">关闭</string>
     <string name="action_new_workout">开始新锻炼</string>
-    <string name="hint_auto_start">开始踩动会自动开始计时，停止踩动一段时间会自动暂停。</string>
+    <string name="hint_auto_start">开始运动会自动开始计时，停止运动一段时间会自动暂停。</string>
     <string name="hint_hr_grip">握住把手以测量心率。</string>
     <string name="label_machine_state">机器状态: %1$s</string>
     <string name="unit_km">%1$.2f 公里</string>
@@ -129,7 +129,7 @@
     <!-- 主界面：演示模式 -->
     <string name="card_demo">演示模式</string>
     <string name="hint_demo">当前是模拟椭圆机：踏频随阻力变化，心率随强度上升，阻力 300 毫秒后回读。关掉“正在踩动”可以看到自动暂停。</string>
-    <string name="label_pedalling">正在踩动</string>
+    <string name="label_pedalling">正在运动</string>
 
     <!-- 主界面：锻炼记录 -->
     <string name="card_history">锻炼记录</string>
@@ -158,7 +158,7 @@
     <string name="settings_weight">体重 kg（环通主板和老算法热量需要）</string>
     <string name="settings_max_override">最大阻力覆盖（0 = 按设备/官方表）</string>
     <string name="settings_calorie_factor">热量系数，百分比（30–200，校准用，默认 100）</string>
-    <string name="settings_auto_pause">停止踩动多少秒后自动暂停（0 = 不自动暂停，官方 60）</string>
+    <string name="settings_auto_pause">停止运动多少秒后自动暂停（0 = 不自动暂停，官方 60）</string>
     <string name="action_save">保存</string>
     <string name="settings_auto_reconnect">断线自动重连</string>
     <string name="settings_verbose">日志记录所有通知帧（调试用）</string>
@@ -244,7 +244,7 @@
     <string name="log_v1_frame">状态帧: 类型=%1$d 子类型=%2$d（%3$s）原始=%4$s</string>
     <string name="log_v1_sending_queued">已收到状态帧，发送之前排队的阻力 %1$d</string>
     <string name="err_no_ffe3">没有 FFE3，无法设置阻力</string>
-    <string name="log_v1_queued">还没收到设备状态帧，阻力 %1$d 将在收到后自动发送（请踩动椭圆机唤醒设备）</string>
+    <string name="log_v1_queued">还没收到设备状态帧，阻力 %1$d 将在收到后自动发送（请运动几下唤醒设备）</string>
 
     <!-- 日志：环通 -->
     <string name="log_ht_no_fff1">没有 FFF1 通知特征，直接开始心跳</string>
@@ -275,17 +275,83 @@
     <string name="log_ftms_flag_size">2ACE 标志位长度按实际数据调整为 %1$d 字节</string>
 
     <!-- 日志：演示模式 -->
-    <string name="log_demo_started">演示模式已启动：模拟踏频、心率和阻力回读，不使用蓝牙</string>
+    <string name="log_demo_started">演示模式已启动：模拟%1$s，不使用蓝牙</string>
 
     <!-- 日志：锻炼 -->
     <string name="log_workout_started">锻炼开始</string>
     <string name="log_workout_paused">锻炼暂停</string>
     <string name="log_workout_resumed">锻炼继续</string>
     <string name="log_workout_finished">锻炼结束: %1$d 秒, %2$.0f 米, %3$.1f 千卡</string>
-    <string name="log_auto_start">检测到踩动，自动开始计时</string>
-    <string name="log_auto_resume">重新踩动，继续计时</string>
+    <string name="log_auto_start">检测到运动，自动开始计时</string>
+    <string name="log_auto_resume">重新开始运动，继续计时</string>
     <string name="log_disconnect_pause">设备断开，锻炼自动暂停</string>
-    <string name="log_idle_pause">%1$d 秒没有踩动，自动暂停</string>
+    <string name="log_idle_pause">%1$d 秒没有运动，自动暂停</string>
+
+    <!-- 器材类型、跑步机安全和志愿者日志（spec multi-machine） -->
+    <string name="type_generic">健身器材</string>
+    <string name="metric_stroke_rate">桨频</string>
+    <string name="metric_step_rate">步频</string>
+    <string name="metric_strokes">划桨数</string>
+    <string name="metric_incline">坡度</string>
+    <string name="metric_avg_stroke_rate">平均桨频</string>
+    <string name="metric_avg_speed">平均速度</string>
+    <string name="unit_steps_per_min">步/分</string>
+    <string name="source_not_reported">机器未上报</string>
+    <string name="demo_device_name">演示%1$s</string>
+    <string name="ftms_desc_bike">FTMS 单车</string>
+    <string name="ftms_desc_rower">FTMS 划船机</string>
+    <string name="ftms_desc_treadmill">FTMS 跑步机</string>
+    <string name="home_demo_title">演示模式：选择器材</string>
+    <string name="workout_read_only_title">只读</string>
+    <string name="workout_read_only">本 App 只记录跑步机数据，绝不控制跑步机。请使用跑步机自身的按键和安全锁。</string>
+    <string name="workout_rower_note">划船机的阻力请在机器上调节，本 App 负责记录运动数据。</string>
+    <string name="workout_unsupported">暂不支持这台划船机的数据格式。请复制日志（设置 → 复制日志）并发帖，以便加入支持。</string>
+    <string name="workout_emergency_stop">急停：安全锁已拔出</string>
+    <string name="workout_machine_error">机器故障码 %1$d</string>
+    <string name="stat_avg_spm">平均桨频 %1$.0f</string>
+    <string name="stat_avg_speed">平均速度 %1$.1f km/h</string>
+    <string name="stat_strokes">划桨 %1$d</string>
+    <string name="raw_read_only">已连接跑步机：本 App 不向它写入任何数据</string>
+    <string name="log_write_blocked">已拦截写入：%1$s（跑步机，本 App 不控制它）</string>
+    <string name="log_gate_closed">识别为跑步机（%1$s）：只读，拦截所有发往机器的写入</string>
+    <string name="log_gate_open">器材类型 %1$s（%2$s）：允许写入，已发送 %3$d 条暂存的写入</string>
+    <string name="log_gate_pending">写入暂存，等机器上报类型后再发送（跑步机检查）</string>
+    <string name="log_gate_pending_forced">在 2.0 / 1.0 盒子上强制使用 %1$s：写入保持暂存，只有盒子自己上报的类型才能排除跑步机</string>
+    <string name="reason_session">本次会话已识别为跑步机</string>
+    <string name="reason_name">设备名 MB-MTH / MB-T</string>
+    <string name="reason_remembered">之前已识别为跑步机</string>
+    <string name="reason_ftms_2acd">FTMS 跑步机数据 0x2ACD</string>
+    <string name="reason_no_type_report">没有跑步机迹象，该主板不上报类型</string>
+    <string name="reason_8802">0x8802 设备类型</string>
+    <string name="reason_no_8802">没有 0x8802，类型未知</string>
+    <string name="reason_8802_failed">0x8802 读取失败，类型未知</string>
+    <string name="reason_v1_frame">1.0 状态帧</string>
+    <string name="reason_v1_ad">1.0 步频帧 AD</string>
+    <string name="reason_v1_ae">1.0 折叠帧 AE</string>
+    <string name="reason_demo">演示模式</string>
+    <string name="log_v2_machine_type">8803 机器类型：%1$s</string>
+    <string name="log_v2_no_sport_type">没有 0x8802 特征，设备类型未知</string>
+    <string name="log_rower_unsupported">这台划船机只发送划桨间隔，本 App 暂时无法换算成划桨数。原始数据已写入日志，请分享日志。</string>
+    <string name="log_treadmill_emergency">跑步机急停（安全锁）</string>
+    <string name="log_machine_error">机器故障码 %1$d</string>
+    <string name="log_frame_rejected">无法解析的数据帧 %1$s：%2$s</string>
+    <string name="log_first_frame">数据帧 %1$s #%2$d：%3$s</string>
+    <string name="log_v1_fold_state">跑步机折叠状态：%1$d</string>
+    <string name="log_ftms_read_only">跑步机：不使用控制点 0x2AD9，也不请求控制权</string>
+    <string name="log_ftms_family">根据首条 FTMS 数据通知判断器材类型：%1$s</string>
+    <string name="log_resistance_not_sent">未发送阻力：%1$s（本 App 不控制）</string>
+    <string name="log_command_not_sent">未发送%1$s：跑步机，本 App 只记录</string>
+    <string name="logsum_title">=== 日志摘要（请连同日志一起发帖）===</string>
+    <string name="logsum_app">App：%1$s %2$s</string>
+    <string name="logsum_platform">系统：%1$s</string>
+    <string name="logsum_device">设备：%1$s（%2$s）</string>
+    <string name="logsum_services">服务：%1$s</string>
+    <string name="logsum_protocol">协议：%1$s</string>
+    <string name="logsum_family">器材类型：%1$s，%2$s</string>
+    <string name="logsum_read_only">只读（不写入）</string>
+    <string name="logsum_controllable">允许写入</string>
+    <string name="logsum_type">类型 / 子类型：%1$s / %2$s</string>
+    <string name="logsum_v2">2.0 盒子 0x8801 上传模式：%1$s，0x8803：%2$s</string>
 
     <!-- 底部导航（原版结构） -->
     <string name="nav_home">首页</string>
@@ -355,7 +421,7 @@
     <string name="summary_distance">里程</string>
     <string name="summary_view_history">查看运动记录</string>
     <string name="action_share">立即分享</string>
-    <string name="share_text">我在椭圆机续命上完成了自由踩踏：用时%1$s，里程%2$s，消耗%3$.0f kcal，平均踏频%4$.0f rpm。</string>
+    <string name="share_text">我在健身器续命上完成了一次锻炼：用时%1$s，里程%2$s，消耗%3$.0f kcal，平均踏频%4$.0f rpm。</string>
     <string name="summary_avg_rpm">平均踏频</string>
     <string name="summary_avg_hr">平均心率</string>
     <string name="summary_avg_resistance">平均阻力</string>
@@ -481,7 +547,7 @@
     <string name="action_save_record">保存记录</string>
     <string name="action_discard">不保存</string>
     <string name="action_done">完成</string>
-    <string name="ios_bt_usage" tools:ignore="UnusedResources">通过蓝牙连接莫比椭圆机，用来调节阻力和读取运动数据。</string>
+    <string name="ios_bt_usage" tools:ignore="UnusedResources">通过蓝牙连接莫比健身器材，读取运动数据；椭圆机和单车还可以调节阻力。</string>
     <string name="ios_open_settings" tools:ignore="UnusedResources">打开设置</string>
     <string name="ios_unknown_peripheral" tools:ignore="UnusedResources">系统已不记得上次的设备，已改为扫描，请在列表中点选。</string>
     <string name="ios_connect_timeout" tools:ignore="UnusedResources">设备 15 秒内没有响应</string>

@@ -11,6 +11,9 @@ import Foundation
 ///  3. The machine echoes the active level on 0x8812 (notify/read).
 ///
 /// Start/pause/stop (`04` / `05` / `03` on 0x880F) are only sent when bit 1 of 0x8801[0] is set.
+///
+/// The same box drives bikes, rowers and treadmills; 0x8802 tells which. Until that read completes
+/// the write gate holds every write, and a treadmill (type 12) closes it for good (spec multi-machine).
 final class V2Protocol: MachineProtocol {
     override var kind: ProtocolKind { .v2 }
 
@@ -22,6 +25,8 @@ final class V2Protocol: MachineProtocol {
     private var uploadMode = 0
     private var magnets = 1
     private var rangeFromDevice = false
+    /// 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10 (V2Handler "is0x18Treadmill").
+    private var treadmillTimes10 = false
 
     override func start() {
         let svc = BleUuids.v2Service
@@ -29,14 +34,34 @@ final class V2Protocol: MachineProtocol {
             link.read(ch) { [weak self] v in
                 guard let self, let v, let first = v.first else { return }
                 self.uploadMode = Int(first)
+                let mode = self.uploadMode
+                self.host.update { $0.v2UploadMode = mode }
                 self.logRes(self.supportsStartStop() ? "log_v2_upload_mode_start" : "log_v2_upload_mode", self.uploadMode)
             }
         }
+        if let ch = link.characteristic(svc, BleUuids.v2MachineType) {
+            link.read(ch) { [weak self] v in
+                guard let self, let v, let first = v.first else { return }
+                self.treadmillTimes10 = first == 0x18
+                let hex = v.hex
+                self.host.update { $0.v2MachineType = hex }
+                self.logRes("log_v2_machine_type", hex)
+            }
+        }
+        // Until this read completes, the write gate holds every write (spec multi-machine, req 1.3a).
         if let ch = link.characteristic(svc, BleUuids.v2SportType) {
             link.read(ch) { [weak self] v in
-                guard let self, let v, v.count >= 2 else { return }
-                self.onSportType(Int(v[0]), Int(v[1]))
+                guard let self else { return }
+                if let v, v.count >= 2 {
+                    self.onSportType(Int(v[0]), Int(v[1]))
+                } else {
+                    // Same outcome as the official app, which keeps its defaults when the read fails.
+                    self.host.resolveFamily(.unknown, "reason_8802_failed")
+                }
             }
+        } else {
+            logRes("log_v2_no_sport_type")
+            host.resolveFamily(.unknown, "reason_no_8802")
         }
         if let ch = link.characteristic(svc, BleUuids.v2Magnet) {
             link.read(ch) { [weak self] v in
@@ -60,7 +85,8 @@ final class V2Protocol: MachineProtocol {
                 self.reportResistance(Int(first))
             }
         }
-        for id in [BleUuids.v2MachineState, BleUuids.v2Interval, BleUuids.v2ResistanceGear, BleUuids.v2AllData, BleUuids.v2Error] {
+        for id in [BleUuids.v2MachineState, BleUuids.v2Interval, BleUuids.v2ResistanceGear, BleUuids.v2AllData,
+                   BleUuids.v2TreadmillSignal, BleUuids.v2Error] {
             if let ch = link.characteristic(svc, id) { link.enableNotify(ch) }
         }
         setupStandardServices()
@@ -76,7 +102,9 @@ final class V2Protocol: MachineProtocol {
         logRes("log_v2_sport_type", type, subType, desc.resolve())
         host.update { $0.machineDescription = desc }
         reportMachineType(type, subType)
-        if !rangeFromDevice {
+        let family = MachineFamily.fromType(type)
+        host.resolveFamily(family, "reason_8802")
+        if !rangeFromDevice && family.controllable {
             let caps = ResistanceTables.v2(type, subType)
             applyRange(1, caps.max, "src_official_table", mode: caps.mode)
         }
@@ -138,26 +166,39 @@ final class V2Protocol: MachineProtocol {
 
     override func onNotify(_ ch: CBUUID, _ value: [UInt8]) {
         if handleStandardNotify(ch, value) || value.isEmpty { return }
+        let family = host.state.family
         switch ch {
         case BleUuids.v2ResistanceGear:
             reportResistance(Int(value[0]))
 
         case BleUuids.v2Interval:
             if (uploadMode == 1 || uploadMode == 3) && value.count >= 2 {
-                let interval = value.u16be(0)
-                reportRpm(interval == 0 ? 0 : 60_000.0 / Double(interval) / Double(magnets))
+                switch family {
+                case .rower:
+                    // Rowers send one interval per stroke; turning them into strokes needs the official
+                    // RowingAnalysis port, which waits for a log from a real rower (req 4.6).
+                    if uploadMode == 1 { markRowerUnsupported(ch, value) }
+                case .treadmill:
+                    break
+                default:
+                    let interval = value.u16be(0)
+                    reportRpm(interval == 0 ? 0 : 60_000.0 / Double(interval) / Double(magnets))
+                }
             }
 
-        // [0] speed/10, [1] incline, [2] cadence, [3..4] duration, [5..6] distance, [7..8] kcal/10 (big endian).
-        // Distance and kcal are the machine's running totals; WorkoutTracker uses their increments.
+        // Layout per family in MobiFrames.v2AllData. Distance, kcal and strokes are running totals.
         case BleUuids.v2AllData:
-            if (uploadMode == 2 || uploadMode == 3) && [9, 11, 13].contains(value.count) {
-                reportRpm(Double(value[2]))
-                host.update {
-                    $0.deviceSpeedKmh = Double(value[0]) / 10.0
-                    $0.deviceDistanceM = Double(value.u16be(5))
-                    $0.deviceCalories = Double(value.u16be(7)) / 10.0
+            if uploadMode == 2 || uploadMode == 3 {
+                if let data = MobiFrames.v2AllData(value, family, treadmillTimes10: treadmillTimes10) {
+                    applySportData(data)
+                } else {
+                    logRejected(ch, value)
                 }
+            }
+
+        case BleUuids.v2TreadmillSignal:
+            if family == .treadmill && value.count >= 2, let rate = MobiFrames.stepRate(value[0], value[1]) {
+                host.update { $0.stepRate = rate }
             }
 
         case BleUuids.v2MachineState:
@@ -171,6 +212,7 @@ final class V2Protocol: MachineProtocol {
                 logRes("run_state_n", Int(value[0]))
             }
             host.update { $0.machineRunState = state }
+            if family == .treadmill && value.count >= 2 { onTreadmillState(emergencyStop: value[1] == 2) }
 
         case BleUuids.v2Error:
             logRes("log_v2_error", value.hex)
@@ -178,5 +220,24 @@ final class V2Protocol: MachineProtocol {
         default:
             break
         }
+    }
+
+    /// 0x880E byte 1 = 2: the treadmill's safety key was pulled (V2Handler: "跑步机已急停").
+    private func onTreadmillState(emergencyStop: Bool) {
+        let current = host.state.machineError
+        if emergencyStop && current != MachineError.emergencyStop {
+            logRes("log_treadmill_emergency")
+            host.update { $0.machineError = .emergencyStop }
+        } else if !emergencyStop && current == MachineError.emergencyStop {
+            host.update { $0.machineError = nil }
+        }
+    }
+
+    private func markRowerUnsupported(_ ch: CBUUID, _ value: [UInt8]) {
+        if !host.state.unsupportedData {
+            logRes("log_rower_unsupported")
+            host.update { $0.unsupportedData = true }
+        }
+        logRejected(ch, value)
     }
 }

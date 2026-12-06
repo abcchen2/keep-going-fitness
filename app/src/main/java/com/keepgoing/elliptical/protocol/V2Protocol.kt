@@ -6,6 +6,8 @@ import com.keepgoing.elliptical.ble.bytesOf
 import com.keepgoing.elliptical.ble.toHex
 import com.keepgoing.elliptical.ble.u
 import com.keepgoing.elliptical.ble.u16be
+import com.keepgoing.elliptical.model.MachineError
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.WorkoutCommand
 import java.util.UUID
@@ -23,6 +25,9 @@ import java.util.UUID
  *
  * Start/pause/stop (`04` / `05` / `03` on 0x880F) are only sent when bit 1 of 0x8801[0] is set,
  * which is also when the machine reports that it needs them.
+ *
+ * The same box drives bikes, rowers and treadmills; 0x8802 tells which. Until that read completes
+ * the write gate holds every write, and a treadmill (type 12) closes it for good (spec multi-machine).
  */
 class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
     override val kind = ProtocolKind.V2
@@ -35,6 +40,8 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
     private var uploadMode = 0
     private var magnets = 1
     private var rangeFromDevice = false
+    /** 0x8803 = 0x18: treadmill distance and kcal are sent ÷ 10 (V2Handler "is0x18Treadmill"). */
+    private var treadmillTimes10 = false
 
     override fun start() {
         val svc = BleUuids.V2_SERVICE
@@ -42,12 +49,33 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
             link.read(ch) { v ->
                 if (v != null && v.isNotEmpty()) {
                     uploadMode = v[0].u()
+                    host.update { it.copy(v2UploadMode = uploadMode) }
                     logRes(if (supportsStartStop()) R.string.log_v2_upload_mode_start else R.string.log_v2_upload_mode, uploadMode)
                 }
             }
         }
-        link.characteristic(svc, BleUuids.V2_SPORT_TYPE)?.let { ch ->
-            link.read(ch) { v -> if (v != null && v.size >= 2) onSportType(v[0].u(), v[1].u()) }
+        link.characteristic(svc, BleUuids.V2_MACHINE_TYPE)?.let { ch ->
+            link.read(ch) { v ->
+                if (v != null && v.isNotEmpty()) {
+                    treadmillTimes10 = v[0].u() == 0x18
+                    host.update { it.copy(v2MachineType = v.toHex()) }
+                    logRes(R.string.log_v2_machine_type, v.toHex())
+                }
+            }
+        }
+        val sportType = link.characteristic(svc, BleUuids.V2_SPORT_TYPE)
+        if (sportType == null) {
+            logRes(R.string.log_v2_no_sport_type)
+            host.resolveFamily(MachineFamily.UNKNOWN, R.string.reason_no_8802)
+        } else {
+            link.read(sportType) { v ->
+                if (v != null && v.size >= 2) {
+                    onSportType(v[0].u(), v[1].u())
+                } else {
+                    // Same outcome as the official app, which keeps its defaults when the read fails.
+                    host.resolveFamily(MachineFamily.UNKNOWN, R.string.reason_8802_failed)
+                }
+            }
         }
         link.characteristic(svc, BleUuids.V2_MAGNET)?.let { ch ->
             link.read(ch) { v ->
@@ -74,6 +102,7 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
             BleUuids.V2_INTERVAL,
             BleUuids.V2_RESISTANCE_GEAR,
             BleUuids.V2_ALL_DATA,
+            BleUuids.V2_TREADMILL_SIGNAL,
             BleUuids.V2_ERROR,
         )) {
             link.characteristic(svc, id)?.let { link.enableNotify(it) }
@@ -91,7 +120,9 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
         logRes(R.string.log_v2_sport_type, type, subType, desc.resolve(host.context))
         host.update { it.copy(machineDescription = desc) }
         reportMachineType(type, subType)
-        if (!rangeFromDevice) {
+        val family = MachineFamily.fromType(type)
+        host.resolveFamily(family, R.string.reason_8802)
+        if (!rangeFromDevice && family.controllable) {
             val caps = ResistanceTables.v2(type, subType)
             applyRange(1, caps.max, R.string.src_official_table, caps.mode)
         }
@@ -150,25 +181,31 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
 
     override fun onNotify(ch: UUID, value: ByteArray) {
         if (handleStandardNotify(ch, value) || value.isEmpty()) return
+        val family = host.state.family
         when (ch) {
             BleUuids.V2_RESISTANCE_GEAR -> reportResistance(value[0].u())
 
             BleUuids.V2_INTERVAL -> if ((uploadMode == 1 || uploadMode == 3) && value.size >= 2) {
-                val interval = value.u16be(0)
-                reportRpm(if (interval == 0) 0.0 else 60_000.0 / interval / magnets)
+                when (family) {
+                    // Rowers send one interval per stroke; turning them into strokes needs the official
+                    // RowingAnalysis port, which waits for a log from a real rower (req 4.6).
+                    MachineFamily.ROWER -> if (uploadMode == 1) markRowerUnsupported(ch, value)
+                    MachineFamily.TREADMILL -> Unit
+                    else -> {
+                        val interval = value.u16be(0)
+                        reportRpm(if (interval == 0) 0.0 else 60_000.0 / interval / magnets)
+                    }
+                }
             }
 
-            // [0] speed/10, [1] incline, [2] cadence, [3..4] duration, [5..6] distance, [7..8] kcal/10 (big endian).
-            // Distance and kcal are the machine's running totals; WorkoutTracker uses their increments.
-            BleUuids.V2_ALL_DATA -> if ((uploadMode == 2 || uploadMode == 3) && value.size in setOf(9, 11, 13)) {
-                reportRpm(value[2].u().toDouble())
-                host.update {
-                    it.copy(
-                        deviceSpeedKmh = value[0].u() / 10.0,
-                        deviceDistanceM = value.u16be(5).toDouble(),
-                        deviceCalories = value.u16be(7) / 10.0,
-                    )
-                }
+            // Layout per family in MobiFrames.v2AllData. Distance, kcal and strokes are running totals.
+            BleUuids.V2_ALL_DATA -> if (uploadMode == 2 || uploadMode == 3) {
+                val data = MobiFrames.v2AllData(value, family, treadmillTimes10)
+                if (data == null) logRejected(ch, value) else applySportData(data)
+            }
+
+            BleUuids.V2_TREADMILL_SIGNAL -> if (family == MachineFamily.TREADMILL && value.size >= 2) {
+                MobiFrames.stepRate(value[0].u(), value[1].u())?.let { rate -> host.update { it.copy(stepRate = rate) } }
             }
 
             BleUuids.V2_MACHINE_STATE -> {
@@ -179,9 +216,29 @@ class V2Protocol(host: ProtocolHost) : MachineProtocol(host) {
                     else -> null.also { logRes(R.string.run_state_n, value[0].u()) }
                 }
                 host.update { it.copy(machineRunState = state) }
+                if (family == MachineFamily.TREADMILL && value.size >= 2) onTreadmillState(value[1].u() == 2)
             }
 
             BleUuids.V2_ERROR -> logRes(R.string.log_v2_error, value.toHex())
         }
+    }
+
+    /** 0x880E byte 1 = 2: the treadmill's safety key was pulled (V2Handler: "跑步机已急停"). */
+    private fun onTreadmillState(emergencyStop: Boolean) {
+        val current = host.state.machineError
+        if (emergencyStop && current != MachineError.EmergencyStop) {
+            logRes(R.string.log_treadmill_emergency)
+            host.update { it.copy(machineError = MachineError.EmergencyStop) }
+        } else if (!emergencyStop && current == MachineError.EmergencyStop) {
+            host.update { it.copy(machineError = null) }
+        }
+    }
+
+    private fun markRowerUnsupported(ch: UUID, value: ByteArray) {
+        if (!host.state.unsupportedData) {
+            logRes(R.string.log_rower_unsupported)
+            host.update { it.copy(unsupportedData = true) }
+        }
+        logRejected(ch, value)
     }
 }

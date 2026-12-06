@@ -69,7 +69,60 @@ enum FtmsResistanceEncoding: String, CaseIterable {
     case uint8x10 = "UINT8_X10", sint16x10 = "SINT16_X10", uint8x1 = "UINT8_X1"
 }
 
-enum WorkoutCommand { case start, pause, stop }
+enum WorkoutCommand {
+    case start, pause, stop
+
+    var labelKey: String {
+        switch self {
+        case .start: return "cmd_start"
+        case .pause: return "cmd_pause"
+        case .stop: return "cmd_stop"
+        }
+    }
+}
+
+/// Machine family from the device type code the machine reports (spec multi-machine, req 2).
+/// The movement signal is cadence for ellipticals and bikes, stroke rate for rowers and belt
+/// speed for treadmills (whose live cell shows the step rate).
+enum MachineFamily: CaseIterable {
+    case elliptical, bike, rower, treadmill, unknown
+
+    var typeCode: Int? {
+        switch self {
+        case .elliptical: return 11
+        case .bike: return 10
+        case .rower: return 9
+        case .treadmill: return 12
+        case .unknown: return nil
+        }
+    }
+
+    var labelKey: String {
+        switch self {
+        case .elliptical: return "type_elliptical"
+        case .bike: return "type_bike"
+        case .rower: return "type_rowing"
+        case .treadmill: return "type_treadmill"
+        case .unknown: return "type_generic"
+        }
+    }
+
+    /// Resistance can be set from the app (never for rowers and treadmills).
+    var controllable: Bool { self != .rower && self != .treadmill }
+
+    static func fromType(_ code: Int?) -> MachineFamily {
+        guard let code else { return .unknown }
+        return allCases.first { $0.typeCode == code } ?? .unknown
+    }
+}
+
+/// Machine-side problem shown on the workout page.
+enum MachineError: Equatable {
+    /// 2.0 box 0x880E byte 1 = 2.
+    case emergencyStop
+    /// 1.0 box treadmill frame byte 17.
+    case code(Int)
+}
 
 /// Calorie formula. Both are reimplemented in `CalorieModel` from the formulas and constants
 /// observed from the machines' own behaviour, so totals match what owners saw on the machine.
@@ -101,8 +154,26 @@ struct MachineState {
     /// Live cadence. Considered stale when rpmUpdatedAt is older than a few seconds.
     var rpm: Double?
     var rpmUpdatedAt: Int64 = 0
+    /// Rower stroke rate (strokes per minute), stale like rpm.
+    var strokeRate: Double?
+    var strokeRateUpdatedAt: Int64 = 0
     /// Speed reported by the machine (km/h), if any.
     var deviceSpeedKmh: Double?
+    var speedUpdatedAt: Int64 = 0
+    /// Treadmill incline (%) and step rate (steps per minute), display only.
+    var incline: Double?
+    var stepRate: Double?
+    /// Rower stroke counter (running total, like deviceDistanceM).
+    var deviceStrokes: Double?
+    var machineError: MachineError?
+    /// Treadmill: the write gate is closed, nothing is ever sent to the machine (req 1).
+    /// One-way for the session; a new connection starts with false and is re-checked.
+    var readOnly = false
+    /// The machine sends data this app cannot interpret yet (rowers with stroke intervals only).
+    var unsupportedData = false
+    /// Diagnostics for the log summary (req 8.1): 2.0 box 0x8801 and 0x8803 values.
+    var v2UploadMode: Int?
+    var v2MachineType: String?
     /// Running totals reported by the machine itself (V2 0x8813, FTMS 2ACE/2AD2). Absolute counters
     /// that may start non-zero or reset; the workout tracker only uses their per-second increments.
     var deviceDistanceM: Double?
@@ -122,6 +193,11 @@ struct MachineState {
     var controlReady = false
     /// String key.
     var lastError: String?
+
+    var family: MachineFamily { readOnly ? .treadmill : MachineFamily.fromType(machineType) }
+
+    /// Resistance card and commands: never for treadmills (read-only) or rowers.
+    var resistanceControllable: Bool { !readOnly && family.controllable }
 }
 
 struct FoundDevice: Identifiable {
@@ -149,13 +225,15 @@ enum WorkoutStatus {
 
 /// Where a total comes from, so the user can judge the number.
 enum DataSource {
-    case none, machine, formula
+    /// notReported: rowers and treadmills have no formula; without a machine counter the value is unknown.
+    case none, machine, formula, notReported
 
     var labelKey: String {
         switch self {
         case .none: return "source_none"
         case .machine: return "source_machine"
         case .formula: return "source_formula"
+        case .notReported: return "source_not_reported"
         }
     }
 }
@@ -178,6 +256,12 @@ struct WorkoutStats {
     var kcalPerMin = 0.0
     /// True once a FINISHED workout has been written to the history (long enough to keep).
     var recorded = false
+    /// Device type code of the machine (labels and units); nil = not known yet.
+    var machineType: Int?
+    /// Rower strokes counted in this workout.
+    var strokes = 0
+
+    var family: MachineFamily { MachineFamily.fromType(machineType) }
 }
 
 struct WorkoutRecord {
@@ -185,8 +269,14 @@ struct WorkoutRecord {
     let activeSec: Int
     let distanceM: Double
     let calories: Double
+    /// Average movement signal: cadence (rpm), stroke rate (spm) or belt speed (km/h, treadmill).
     let avgRpm: Double
     let avgResistance: Double
     let avgHeartRate: Int?
     let maxHeartRate: Int?
+    /// Device type code; records from before multi-machine support load as 11 (elliptical).
+    var machineType = 11
+    var strokes: Int? = nil
+
+    var family: MachineFamily { MachineFamily.fromType(machineType) }
 }

@@ -73,6 +73,19 @@ class AppSettings(context: Context) {
         get() = sp.getString(KEY_HISTORY, null)
         set(v) = sp.edit().putString(KEY_HISTORY, v).apply()
 
+    /**
+     * Addresses classified as treadmills in an earlier session (spec multi-machine, req 1.1e).
+     * After a reconnect the first writes would otherwise be sent before the type is read again.
+     */
+    val treadmillAddresses: Set<String>
+        get() = sp.getStringSet(KEY_TREADMILLS, null).orEmpty()
+
+    fun rememberTreadmill(address: String) {
+        if (address in treadmillAddresses) return
+        // Never modify the set returned by getStringSet; write a copy.
+        sp.edit().putStringSet(KEY_TREADMILLS, treadmillAddresses + address).apply()
+    }
+
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
         name?.let { n -> enumValues<T>().firstOrNull { it.name == n } } ?: fallback
 
@@ -93,5 +106,6 @@ class AppSettings(context: Context) {
         const val KEY_CAL_FACTOR = "calorie_factor"
         const val KEY_AUTO_PAUSE = "auto_pause_sec"
         const val KEY_HISTORY = "workout_history"
+        const val KEY_TREADMILLS = "treadmill_addresses"
     }
 }

@@ -1,4 +1,4 @@
-# Mobi elliptical Bluetooth protocol notes
+# Mobi fitness machine Bluetooth protocol notes
 
 English translation of [PROTOCOL.md](PROTOCOL.md). Both files must stay in sync (a Kiro hook checks this).
 
@@ -198,9 +198,102 @@ At 60 rpm with max level 24 (kcal per minute):
 What this app does (`workout/WorkoutTracker.kt`, `workout/CalorieModel.kt`):
 
 - Accumulates only in one 1 Hz loop from real elapsed time, catching up at most 2 s per tick.
-- Cadence older than 5 s counts as 0.
+- The movement signal older than 5 s counts as 0: cadence (ellipticals, bikes), stroke rate (rowers),
+  belt speed (treadmills). Rowers and treadmills have no formula: without a machine counter their
+  calories (and rower distance) are shown as not reported; treadmill distance falls back to speed × time.
 - Machine totals contribute only their per-second increase; counter resets and single garbage
   frames are handled; if the machine field stays at 0 the formula is used instead.
 - Burn rate capped at 20 kcal/min.
 - Defaults to the "new" formula, with a calibration factor.
 - Time counts only while running; manual pause, auto pause (default 60 s) and disconnects do not count.
+
+## 8. Bikes, rowers and treadmills
+
+All four boards are also used in Mobi bikes, rowers and treadmills. The device type code is the
+same everywhere: 9 rower, 10 bike, 11 elliptical, 12 treadmill (`ToolsKt.getMobiDeviceTypeSimplify`).
+Sources below are 4.5.17 (`com/anytum/…`, jadx line numbers).
+
+### 8.1 Write gate: this app never controls a treadmill
+
+The official app starts and stops the belt by itself (countdown, sport state machine). This app does
+not: a treadmill connection is **read-only**. `ble/WriteGate.kt` (iOS `Ble/WriteGate.swift`) sits inside
+`GattLink`, below every protocol, the raw-write tool and a forced protocol:
+
+| State | Characteristic writes | Subscription on 0x2AD9 |
+|---|---|---|
+| PENDING (family not known yet) | held in order | refused |
+| OPEN (not a treadmill) | sent; held ones are released in order | allowed |
+| CLOSED (treadmill) | dropped, logged once per characteristic | refused |
+
+CLOSED is one-way for the connection; late evidence also drops writes still waiting in the GATT queue.
+Each new connection starts PENDING. Treadmill evidence:
+
+| Evidence | Source |
+|---|---|
+| Name starts with `MB-MTH` or `MB-T` | `mobi/device/bluetoothLe/bleTool/BleScanDevice.java:62` |
+| Address classified as a treadmill before (remembered) | this app |
+| 2.0: 0x8802 byte 0 = 12 | `V2Handler.java:817` |
+| 1.0: `AB 04` frame byte 3 = 12, or any `AD` / `AE` frame (treadmill-only) | `V1Handler.java:102`, `:108`, `:194` |
+| FTMS: Treadmill Data 0x2ACD offered or notified | `FtmsHandler.java:209` |
+
+When the family is known: 2.0 after the 0x8802 read (a failed read or a missing 0x8802 opens the
+gate, as the official app keeps its defaults); 1.0 on the first `AB 04` / `AB 03` frame; FTMS and
+HuanTong at service discovery (a protocol forced onto a 2.0 / 1.0 box keeps the gate PENDING). On top
+of the gate, the controller never calls resistance or start/pause/stop for a treadmill, and never
+sends resistance to a rower. FTMS treadmills get no Request Control.
+
+### 8.2 2.0 box
+
+| Characteristic | Content | Source |
+|---|---|---|
+| 0x8802 | bike table: sub type 1 → mode 0 / max 24; 18, 23 → 3/24; 19, 20, 22 → 2/32; 21, 24, 32 → 3/32; 25 → 0/24; 33 → 2/8; other → 0/24 | `V2Handler.java:764` |
+| 0x8803 | `0x18`: treadmill distance and kcal are sent ÷ 10 ("is0x18Treadmill") | `V2Handler.java:1010`, `:1815` |
+| 0x8813 (upload mode 2/3, length 9/11/13, big endian) | `[0]` speed / 10 km/h, `[1]` incline, `[2]` cadence / stroke rate / step rate, `[3..4]` duration s, `[5..6]` distance m, `[7..8]` kcal / 10, `[9..10]` power W (≥ 11 bytes), `[11..12]` strokes (≥ 13 bytes) | `V2Handler.java:1824` |
+| 0x8813, treadmill | byte 2 is the step rate, never cadence; distance and kcal × 10 when 0x8803 = 0x18 | `V2Handler.java:1824` |
+| 0x8814 (treadmill) | u16be interval, steps/min = 30000 / interval | `V2Handler.java:1955`, `BaseHandler.java:532` |
+| 0x880E (treadmill) | `[0]` 0 stop / 1 run / 2 pause, `[1]` = 2 emergency stop (safety key) | `V2Handler.java:1304` |
+| 0x8811 (rower, upload mode 1) | one interval per stroke; strokes need the official `RowingAnalysis` port, so this app shows "not supported yet" and logs the frames | `V2Handler.java:1399` |
+
+Incline bytes use `ToolsKt.getIncline` (`ToolsKt.java:266`): bit 7 set → `128 − value` (negative).
+Rower distance, kcal and strokes are running totals like the elliptical ones.
+
+### 8.3 1.0 box
+
+| Frame | Content | Source |
+|---|---|---|
+| `AB 03 …` | rower status frame; sub type = byte 6 >> 5. Stroke intervals only → "not supported yet" | `V1Handler.java:129` |
+| `AB 04 … TT=12` treadmill | `[7]` speed / 10 km/h (above 20 is dropped; the official app substitutes 5.0), `[8]` incline, `[9]` heart rate, `[10]` step rate (folding models, sub type 18), `[11..12]` duration s, `[13..14]` distance × 10 m, `[15..16]` kcal, `[17]` error code | `V1Handler.java:451`, `:495`, `:194` |
+| `AD hi lo` | treadmill step interval, steps/min = 30000 / interval | `V1Handler.java:102` |
+| `AE 01 xx ss` | treadmill fold state `ss` (logged only) | `V1Handler.java:108` |
+
+The official app writes a fold command to folding 1.0 treadmills on connect; this app does not.
+
+### 8.4 FTMS
+
+| Characteristic | Fields used (little endian, bit 0 inverted) |
+|---|---|
+| Rower Data 0x2AD1 | bit 0 clear: stroke rate u8 × 0.5 + stroke count u16; bit 2 distance u24; bit 3 pace u16 s/500 m; bit 5 power s16; bit 8 energy u16 (+ per hour u16, per minute u8); bit 9 heart rate u8; bit 11 elapsed u16 |
+| Treadmill Data 0x2ACD | bit 0 clear: speed u16 × 0.01 km/h; bit 2 distance u24; bit 3 incline s16 × 0.1 % (+ ramp angle s16); bit 7 energy; bit 8 heart rate; bit 10 elapsed |
+
+Field order and sizes follow the Bluetooth SIG FTMS 1.0 layout, which the official enums list in the
+same order (`mobi/device/bluetoothLe/ftms/RowerDataFlags.java`, `TreadmillDataFlags.java`). The machine
+family is taken from the first data notification (0x2ACE elliptical, 0x2AD2 bike, 0x2AD1 rower,
+0x2ACD treadmill); before that from the characteristics offered, in the order 0x2ACD > 0x2ACE > 0x2AD1 > 0x2AD2.
+
+### 8.5 Names and calories
+
+- Model numbers come from `EnumDeviceKt.getDeviceSubtypeName` (`database/db/EnumDeviceKt.java:83`):
+  bikes 19 MBH3204, 20 MBH3203, 21 MBH3205, 22 MBH3206, 23 MBH3201, 24 MBH3208, 25 MBH2201 (fan bike),
+  33 MBH3207; rowers 7 MRH3208, 8 MRH3204, 9 MRH1105A, 10 MRH3202; treadmills 18 MTH0202-5,
+  19 MTH0201, 20 MTH0203; elliptical 22 MEH3206. Other sub types show as "sub type N".
+- Bikes use the elliptical formulas without the `/ 4` speed factor and without the sub type 17 power
+  factor (`MotionData.setRPM`, `DeviceToolsKt.elliptical0B11`).
+- The official app has no treadmill calorie formula (`motionData/MotionData.java:646`), so this app
+  shows calories only when the machine reports them.
+
+### 8.6 Logs for volunteers
+
+"Copy log" starts with a summary: app version, platform, device, services, protocol, family, type /
+sub type, 2.0 upload mode and 0x8803. The log contains the first 3 notifications of every
+characteristic and every frame a parser rejected (at most 20 per characteristic). See
+[TESTING.md](TESTING.md).

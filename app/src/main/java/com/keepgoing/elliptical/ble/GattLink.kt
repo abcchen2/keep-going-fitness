@@ -58,10 +58,38 @@ class GattLink(
     private var userDisconnect = false
     private var ready = false
 
+    /** Treadmill safety: every characteristic write passes this gate (spec multi-machine, req 1). */
+    private val gate = WriteGate<Op.Write>()
+
     var mtu: Int = 23
         private set
 
     val isConnected: Boolean get() = gatt != null && ready
+
+    val gateState: WriteGate.State get() = gate.state
+
+    /**
+     * The machine is not a treadmill: send the writes held so far, in order, and let later ones
+     * through. Ignored once the gate is closed. Returns the number of released writes.
+     */
+    fun openGate(): Int {
+        val held = gate.open()
+        held.forEach { enqueue(it) }
+        return held.size
+    }
+
+    /**
+     * The machine is a treadmill: from now on nothing is written to it. Writes held by the gate
+     * and writes still waiting in the GATT queue are dropped (their callbacks get `false`), and so
+     * is a queued subscription on the FTMS control point. A write already in flight cannot be recalled.
+     */
+    fun closeGate() {
+        val dropped = gate.close().toMutableList()
+        val waiting = queue.filter { it is Op.Write || (it is Op.Cccd && !gate.allowDescriptor(it.ch.uuid.shortName())) }
+        queue.removeAll { it in waiting }
+        waiting.forEach { if (it is Op.Write) dropped += it else refuse(it) }
+        dropped.forEach { refuse(it) }
+    }
 
     private val timeoutRunnable = Runnable {
         val op = current ?: return@Runnable
@@ -73,6 +101,7 @@ class GattLink(
 
     fun connect(device: BluetoothDevice) {
         closeGatt()
+        gate.reset()
         userDisconnect = false
         ready = false
         logRes(R.string.log_gatt_connecting, device.address)
@@ -92,6 +121,8 @@ class GattLink(
 
     private fun closeGatt() {
         clearQueue()
+        // Writes held for this connection must never reach a later one.
+        gate.reset()
         gatt?.let {
             try {
                 it.close()
@@ -127,12 +158,26 @@ class GattLink(
 
     fun read(ch: BluetoothGattCharacteristic, done: (ByteArray?) -> Unit) = enqueue(Op.Read(ch, done))
 
-    fun write(ch: BluetoothGattCharacteristic, data: ByteArray, done: ((Boolean) -> Unit)? = null) =
-        enqueue(Op.Write(ch, data.copyOf(), done))
+    /** Every characteristic write, from any protocol or the debug tool, goes through the [gate]. */
+    fun write(ch: BluetoothGattCharacteristic, data: ByteArray, done: ((Boolean) -> Unit)? = null) {
+        val op = Op.Write(ch, data.copyOf(), done)
+        if (gatt == null) {
+            logRes(R.string.log_gatt_not_connected, op.label)
+            fail(op)
+            return
+        }
+        when (gate.submit(op)) {
+            WriteGate.Decision.SEND -> enqueue(op)
+            WriteGate.Decision.HOLD -> Unit
+            WriteGate.Decision.DROP -> refuse(op)
+        }
+    }
 
-    /** Number of writes for [ch] waiting in the queue (used to avoid piling up heartbeat frames). */
+    /** Number of writes for [ch] waiting in the gate or the queue (used to avoid piling up heartbeat frames). */
     fun pendingWrites(ch: UUID): Int =
-        queue.count { it is Op.Write && it.ch.uuid == ch } + if ((current as? Op.Write)?.ch?.uuid == ch) 1 else 0
+        gate.held.count { it.ch.uuid == ch } +
+            queue.count { it is Op.Write && it.ch.uuid == ch } +
+            if ((current as? Op.Write)?.ch?.uuid == ch) 1 else 0
 
     /**
      * Enables notifications, or indications if the characteristic only supports indicate.
@@ -140,6 +185,12 @@ class GattLink(
      */
     fun enableNotify(ch: BluetoothGattCharacteristic, done: ((Boolean) -> Unit)? = null) {
         val g = gatt ?: run { done?.invoke(false); return }
+        val short = ch.uuid.shortName()
+        if (!gate.allowDescriptor(short)) {
+            if (gate.firstRefusal("cccd $short")) logRes(R.string.log_write_blocked, "CCCD $short")
+            main.post { done?.invoke(false) }
+            return
+        }
         val props = ch.properties
         val useIndicate = props and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0 &&
             props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
@@ -240,6 +291,13 @@ class GattLink(
             }
         }
         pump()
+    }
+
+    /** A write the gate refused: logged once per characteristic, callback gets `false` (asynchronously). */
+    private fun refuse(op: Op) {
+        val key = if (op is Op.Cccd) "cccd ${op.ch.uuid.shortName()}" else (op as? Op.Write)?.ch?.uuid?.shortName() ?: return
+        if (gate.firstRefusal(key)) logRes(R.string.log_write_blocked, if (op is Op.Cccd) "CCCD ${op.ch.uuid.shortName()}" else key)
+        main.post { fail(op) }
     }
 
     private fun fail(op: Op) {

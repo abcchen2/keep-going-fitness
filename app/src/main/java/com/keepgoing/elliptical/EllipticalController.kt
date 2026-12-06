@@ -7,6 +7,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.StringRes
@@ -15,9 +16,11 @@ import com.keepgoing.elliptical.ble.GattLink
 import com.keepgoing.elliptical.ble.shortName
 import com.keepgoing.elliptical.ble.toHex
 import com.keepgoing.elliptical.ble.uuid16
+import com.keepgoing.elliptical.ble.WriteGate
 import com.keepgoing.elliptical.model.AppSettings
 import com.keepgoing.elliptical.model.ConnectionPhase
 import com.keepgoing.elliptical.model.FoundDevice
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.MachineState
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.protocol.DemoMachine
@@ -156,10 +159,10 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
     }
 
     /**
-     * Simulated elliptical for people without a Mobi machine (spec: .kiro/specs/demo-mode).
-     * Needs no Bluetooth permission and drives the real workout tracker.
+     * Simulated machine for people without a Mobi machine (specs: .kiro/specs/demo-mode,
+     * multi-machine req 7). Needs no Bluetooth permission and drives the real workout tracker.
      */
-    fun startDemo() {
+    fun startDemo(family: MachineFamily = MachineFamily.ELLIPTICAL) {
         stopScan()
         main.removeCallbacksAndMessages(RECONNECT_TOKEN)
         protocol?.release()
@@ -167,13 +170,14 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         targetAddress = null
         if (link.isConnected) link.disconnect()
         targetName = "Demo"
+        discoveredServices = emptyList()
         _state.value = MachineState(
             phase = ConnectionPhase.READY,
-            deviceName = "Demo Elliptical",
+            deviceName = s(R.string.demo_device_name, s(family.labelRes)),
             protocol = ProtocolKind.DEMO,
             targetResistance = 8,
         )
-        val demo = DemoMachine(host)
+        val demo = DemoMachine(host, family)
         protocol = demo
         demo.start()
     }
@@ -246,14 +250,69 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         _state.update {
             it.copy(phase = ConnectionPhase.READY, protocol = kind, lastError = null, controlReady = false)
         }
+        discoveredServices = link.services.map { it.uuid.shortName() }
+        frameCounts.clear()
         val p = ProtocolDetector.create(kind, host)
         protocol = p
+        // Before the protocol queues anything: decide what the write gate does (req 1.3).
+        decideGate(kind)
         p.start()
         if (restoreResistanceAfterConnect) {
             restoreResistanceAfterConnect = false
             val level = _state.value.targetResistance
-            logRes(R.string.log_restore_level, level)
-            sendResistanceNow(level)
+            if (_state.value.resistanceControllable) {
+                logRes(R.string.log_restore_level, level)
+                sendResistanceNow(level)
+            }
+        }
+    }
+
+    /**
+     * Treadmill evidence available at connect time closes the gate before the first write
+     * (req 1.1 d/e, 1.1 c for FTMS). FTMS and HuanTong boards have no later type report, so the
+     * gate opens now; 2.0 and 1.0 boxes keep it PENDING until the protocol reads the type.
+     */
+    private fun decideGate(kind: ProtocolKind) {
+        val name = targetName
+        val address = targetAddress
+        val treadmillReason = when {
+            _state.value.readOnly -> R.string.reason_session
+            name.startsWith("MB-MTH") || name.startsWith("MB-T") -> R.string.reason_name
+            address != null && address in settings.treadmillAddresses -> R.string.reason_remembered
+            link.characteristic(BleUuids.FTMS_SERVICE, BleUuids.FTMS_TREADMILL_DATA) != null -> R.string.reason_ftms_2acd
+            else -> null
+        }
+        if (treadmillReason != null) {
+            resolveFamily(MachineFamily.TREADMILL, treadmillReason)
+            return
+        }
+        val boxReportsType = link.hasService(BleUuids.V2_SERVICE) || link.hasService(BleUuids.V1_SERVICE_FFE0)
+        when {
+            kind != ProtocolKind.FTMS && kind != ProtocolKind.HUANTONG -> logRes(R.string.log_gate_pending)
+            // A protocol forced onto a 2.0 / 1.0 box: only the box can say it is not a treadmill.
+            boxReportsType -> logRes(R.string.log_gate_pending_forced, s(kind.labelRes))
+            else -> resolveFamily(MachineFamily.UNKNOWN, R.string.reason_no_type_report)
+        }
+    }
+
+    /** See [ProtocolHost.resolveFamily]. */
+    private fun resolveFamily(family: MachineFamily, @StringRes reason: Int) {
+        val demo = protocol is DemoMachine
+        if (family == MachineFamily.TREADMILL) {
+            val already = _state.value.readOnly && (demo || link.gateState == WriteGate.State.CLOSED)
+            if (!demo) link.closeGate()
+            pendingResistanceSend?.let { main.removeCallbacks(it) }
+            restoreResistanceAfterConnect = false
+            _state.update { it.copy(readOnly = true) }
+            if (!demo) _state.value.deviceAddress?.let { settings.rememberTreadmill(it) }
+            if (!already) logRes(R.string.log_gate_closed, s(reason))
+            return
+        }
+        // One-way: once a treadmill, always a treadmill for this connection.
+        if (_state.value.readOnly || demo) return
+        if (link.gateState == WriteGate.State.PENDING) {
+            val released = link.openGate()
+            logRes(R.string.log_gate_open, s(family.labelRes), s(reason), released)
         }
     }
 
@@ -288,9 +347,19 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
     }
 
     override fun onNotify(characteristic: UUID, value: ByteArray) {
-        if (verboseNotify) logRes(R.string.log_notify, characteristic.shortName(), value.toHex())
+        if (verboseNotify) {
+            logRes(R.string.log_notify, characteristic.shortName(), value.toHex())
+        } else {
+            // The first frames of every characteristic, for volunteers' logs (req 8.2).
+            val n = (frameCounts[characteristic] ?: 0) + 1
+            frameCounts[characteristic] = n
+            if (n <= FIRST_FRAMES) logRes(R.string.log_first_frame, characteristic.shortName(), n, value.toHex())
+        }
         protocol?.onNotify(characteristic, value)
     }
+
+    private val frameCounts = HashMap<UUID, Int>()
+    private var discoveredServices: List<String> = emptyList()
 
     override fun onLog(line: String) = log(line)
 
@@ -300,8 +369,10 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
     // ------------------------------------------------------------------ control
 
     fun setResistance(level: Int) {
-        val s = _state.value
-        val clamped = level.coerceIn(s.resistanceMin, s.resistanceMax)
+        val st = _state.value
+        // Treadmills and rowers: the UI has no resistance control; this is the second line of defence.
+        if (!st.resistanceControllable) return logRes(R.string.log_resistance_not_sent, s(st.family.labelRes))
+        val clamped = level.coerceIn(st.resistanceMin, st.resistanceMax)
         _state.update { it.copy(targetResistance = clamped) }
         settings.lastResistance = clamped
         // Coalesce fast +/- taps into one command (the last value wins).
@@ -312,6 +383,7 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
     }
 
     private fun sendResistanceNow(level: Int) {
+        if (!_state.value.resistanceControllable) return
         val p = protocol
         if (p == null) {
             logRes(R.string.log_level_pending, level)
@@ -329,7 +401,14 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         context = context,
         settings = settings,
         machine = { _state.value },
-        sendToMachine = { cmd -> protocol?.sendWorkout(cmd) },
+        // Treadmills: start / pause / finish only affect the app's recording (req 1.5, 5.7).
+        sendToMachine = { cmd ->
+            if (_state.value.readOnly) {
+                logRes(R.string.log_command_not_sent, s(cmd.labelRes))
+            } else {
+                protocol?.sendWorkout(cmd)
+            }
+        },
         log = { log(it) },
     ).also { it.begin() }
 
@@ -347,6 +426,7 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
         } catch (e: NumberFormatException) {
             return s(R.string.raw_bad_char)
         }
+        if (_state.value.readOnly) return s(R.string.raw_read_only)
         val ch = link.findCharacteristic(id) ?: return s(R.string.raw_no_char, charShortUuid)
         link.write(ch, data) { ok -> logRes(R.string.log_raw_write, id.shortName(), data.toHex(), s(if (ok) R.string.ok else R.string.failed)) }
         return null
@@ -362,6 +442,34 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
 
     fun clearLogs() {
         _logs.value = emptyList()
+    }
+
+    /**
+     * What "Copy log" puts on the clipboard: a summary a volunteer can post as is (req 8.1),
+     * then the log lines.
+     */
+    fun logForSharing(): String {
+        val st = _state.value
+        val unknown = "?"
+        val summary = listOf(
+            s(R.string.logsum_title),
+            s(R.string.logsum_app, s(R.string.app_name), appVersion()),
+            s(R.string.logsum_platform, "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"),
+            s(R.string.logsum_device, st.deviceName ?: unknown, st.deviceAddress ?: unknown),
+            s(R.string.logsum_services, discoveredServices.joinToString(", ").ifEmpty { unknown }),
+            s(R.string.logsum_protocol, st.protocol?.let { s(it.labelRes) } ?: unknown),
+            s(R.string.logsum_family, s(st.family.labelRes), s(if (st.readOnly) R.string.logsum_read_only else R.string.logsum_controllable)),
+            s(R.string.logsum_type, st.machineType?.toString() ?: unknown, st.subType?.toString() ?: unknown),
+            s(R.string.logsum_v2, st.v2UploadMode?.toString() ?: unknown, st.v2MachineType ?: unknown),
+        )
+        return (summary + "" + _logs.value).joinToString("\n")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appVersion(): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    } catch (_: Exception) {
+        "?"
     }
 
     // ------------------------------------------------------------------ host for protocols
@@ -380,6 +488,8 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
             return r
         }
         override fun cancel(r: Runnable) = main.removeCallbacks(r)
+        override fun resolveFamily(family: MachineFamily, @StringRes reason: Int) =
+            this@EllipticalController.resolveFamily(family, reason)
     }
 
     private fun setPhase(phase: ConnectionPhase) = _state.update { it.copy(phase = phase) }
@@ -398,6 +508,7 @@ class EllipticalController(private val context: Context) : GattLink.Listener {
     private companion object {
         const val MAX_RECONNECT = 5
         const val MAX_LOG_LINES = 400
+        const val FIRST_FRAMES = 3
         val RECONNECT_TOKEN = Any()
     }
 }

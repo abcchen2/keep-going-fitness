@@ -1,10 +1,12 @@
 import Foundation
 
-/// One workout session: time, distance, calories, cadence and heart-rate averages.
+/// One workout session: time, distance, calories, movement and heart-rate averages.
 /// Port of workout/WorkoutTracker.kt; rules in .kiro/steering/workout-metrics.md:
 ///  - Accumulation happens only in the 1 Hz tick, driven by real (monotonic) elapsed time,
 ///    at most 2 s per tick; never inside BLE callbacks.
-///  - Cadence older than 5 s counts as 0.
+///  - The movement signal (cadence, rower stroke rate, treadmill belt speed) older than 5 s counts as 0.
+///  - Rowers and treadmills have no official formula: without a machine counter their calories
+///    (and rower distance) are "not reported".
 ///  - Machine totals are counters: only their increase is added (DeviceCounter).
 ///  - Time only counts while RUNNING; manual pause, auto pause and disconnects stop it.
 ///  - The formula-based burn rate is capped at CalorieModel.maxKcalPerMin.
@@ -42,8 +44,12 @@ final class WorkoutTracker: ObservableObject {
     /// Record written by the last `finish()`, so `discard()` can take it back.
     private var lastSaved: WorkoutRecord?
 
+    private var strokes = 0.0
+    private var machineType: Int?
+
     private let distanceCounter = DeviceCounter(maxStepPerSecond: 15.0)
     private let calorieCounter = DeviceCounter(maxStepPerSecond: 0.5)
+    private let strokeCounter = DeviceCounter(maxStepPerSecond: 2.0)
 
     private static let tickMs: Int64 = 1000
     private static let maxDtMs: Int64 = 2000
@@ -164,26 +170,27 @@ final class WorkoutTracker: ObservableObject {
 
         let m = machine()
         let connected = m.phase == .ready
-        let rpmFresh = connected && (m.rpm ?? 0) > 0 && now - m.rpmUpdatedAt <= Self.staleMs
-        let rpm = rpmFresh ? (m.rpm ?? 0) : 0
+        let move = connected ? movement(m, now) : 0
+        let moving = move > 0
         let status = stats.status
 
         // Counters always track the latest machine value so a pause does not create a jump later.
         let counting = status == .running && connected
         let dDist = distanceCounter.step(m.deviceDistanceM, counting, dt)
         let dCal = calorieCounter.step(m.deviceCalories, counting, dt)
+        let dStrokes = strokeCounter.step(m.deviceStrokes, counting, dt)
 
         switch status {
         case .idle:
-            if !rpmFresh {
-                // Pedalling stopped: a later pedal stroke may auto-start again.
+            if !moving {
+                // Movement stopped: a later stroke may auto-start again.
                 autoStartSuppressed = false
             } else if !autoStartSuppressed {
                 logRes("log_auto_start")
                 start()
             }
         case .autoPaused:
-            if rpmFresh {
+            if moving {
                 logRes("log_auto_resume")
                 idleMs = 0
                 setStatus(.running)
@@ -194,8 +201,8 @@ final class WorkoutTracker: ObservableObject {
                 publish(.autoPaused, m)
                 return
             }
-            accumulate(m, dt, rpm, rpmFresh, dDist, dCal, now)
-            idleMs = rpmFresh ? 0 : idleMs + dt
+            accumulate(m, dt, move, dDist, dCal, dStrokes)
+            idleMs = moving ? 0 : idleMs + dt
             let limit = settings.autoPauseSec
             if limit > 0 && idleMs >= Int64(limit) * 1000 {
                 logRes("log_idle_pause", limit)
@@ -208,23 +215,57 @@ final class WorkoutTracker: ObservableObject {
         if stats.status == status { publish(status, m) }
     }
 
-    private func accumulate(_ m: MachineState, _ dt: Int64, _ rpm: Double, _ rpmFresh: Bool,
-                            _ dDist: Double, _ dCal: Double, _ now: Int64) {
+    /// The family's movement signal (spec multi-machine, req 6.2), 0 when missing or older than
+    /// staleMs: cadence (rpm), rower stroke rate (spm) or treadmill belt speed (km/h).
+    private func movement(_ m: MachineState, _ now: Int64) -> Double {
+        let value: Double?
+        let at: Int64
+        switch m.family {
+        case .rower:
+            value = m.strokeRate
+            at = m.strokeRateUpdatedAt
+        case .treadmill:
+            value = m.deviceSpeedKmh
+            at = m.speedUpdatedAt
+        default:
+            value = m.rpm
+            at = m.rpmUpdatedAt
+        }
+        guard let v = value, v > 0, now - at <= Self.staleMs else { return 0 }
+        return v
+    }
+
+    /// `move` is the fresh movement signal (0 = not moving).
+    private func accumulate(_ m: MachineState, _ dt: Int64, _ move: Double,
+                            _ dDist: Double, _ dCal: Double, _ dStrokes: Double) {
         activeMs += dt
         let sec = Double(dt) / 1000.0
         let resistance = m.reportedResistance ?? m.targetResistance
+        let family = m.family
+        let cadenceBased = family != .rower && family != .treadmill
+        machineType = m.family.typeCode ?? m.machineType ?? machineType
 
         // Use a machine counter only once it has actually moved in this session: some boxes
         // send the field but leave it at 0, which would otherwise freeze the total.
         if dDist > 0 { machineDistanceSeen = true }
         if dCal > 0 { machineCaloriesSeen = true }
+        strokes += dStrokes
 
         if m.deviceDistanceM != nil && machineDistanceSeen {
             distanceM += dDist
             distanceSource = .machine
         } else {
-            distanceM += CalorieModel.speedKmh(rpm, m.machineType) / 3.6 * sec
-            distanceSource = .formula
+            switch family {
+            case .treadmill:
+                // Belt speed × time, the treadmill fallback of the official MotionData.
+                distanceM += move / 3.6 * sec
+                distanceSource = .formula
+            case .rower:
+                distanceSource = .notReported
+            default:
+                distanceM += CalorieModel.speedKmh(move, m.machineType) / 3.6 * sec
+                distanceSource = .formula
+            }
         }
 
         if m.deviceCalories != nil && machineCaloriesSeen {
@@ -233,22 +274,27 @@ final class WorkoutTracker: ObservableObject {
             // Machine counters arrive in steps; smooth the displayed rate.
             let instant = sec > 0 ? dCal / sec * 60 : 0
             kcalPerMin = kcalPerMin * 0.8 + instant * 0.2
-        } else {
+        } else if cadenceBased {
             let rate = CalorieModel.kcalPerSecond(
-                algorithm: settings.calorieAlgorithm, rpm: rpm, resistance: resistance,
+                algorithm: settings.calorieAlgorithm, rpm: move, resistance: resistance,
                 resistanceMax: m.resistanceMax, weightKg: settings.userWeightKg,
                 machineType: m.machineType, subType: m.subType
             ) * Double(settings.calorieFactorPercent) / 100.0
             calories += rate * sec
             calorieSource = .formula
             kcalPerMin = rate * 60
+        } else {
+            // No official formula for rowers and treadmills (MotionData.setTreadmillData).
+            calorieSource = .notReported
+            kcalPerMin = 0
         }
 
-        if rpmFresh {
-            rpmWeighted += rpm * Double(dt)
-            resWeighted += Double(resistance) * Double(dt)
+        if move > 0 {
+            rpmWeighted += move * Double(dt)
+            if cadenceBased { resWeighted += Double(resistance) * Double(dt) }
             rpmMs += dt
         }
+        let now = monotonicMs()
         if let hr = m.heartRate, hr > 0, now - m.heartRateUpdatedAt <= Self.staleMs {
             hrWeighted += Double(hr) * Double(dt)
             hrMs += dt
@@ -258,19 +304,28 @@ final class WorkoutTracker: ObservableObject {
 
     private func publish(_ status: WorkoutStatus, _ m: MachineState) {
         let now = monotonicMs()
-        let rpmFresh = (m.rpm ?? 0) > 0 && now - m.rpmUpdatedAt <= Self.staleMs
-        let rpm = rpmFresh ? (m.rpm ?? 0) : 0
+        let move = movement(m, now)
         let speed: Double
-        if status == .running {
-            if rpmFresh, let device = m.deviceSpeedKmh {
-                speed = device
-            } else {
-                speed = CalorieModel.speedKmh(rpm, m.machineType)
-            }
-        } else {
+        if status != .running {
             speed = 0
+        } else {
+            switch m.family {
+            case .treadmill:
+                speed = move
+            case .rower:
+                speed = 0
+            default:
+                if move > 0, let device = m.deviceSpeedKmh {
+                    speed = device
+                } else {
+                    speed = CalorieModel.speedKmh(move, m.machineType)
+                }
+            }
         }
+        machineType = m.family.typeCode ?? m.machineType ?? machineType
         var s = stats
+        s.machineType = machineType
+        s.strokes = Int(strokes)
         s.status = status
         s.activeSec = Int(activeMs / 1000)
         s.distanceM = distanceM
@@ -304,6 +359,8 @@ final class WorkoutTracker: ObservableObject {
         kcalPerMin = 0
         machineDistanceSeen = false
         machineCaloriesSeen = false
+        strokes = 0
+        machineType = nil
     }
 
     // ------------------------------------------------------------------ history
@@ -312,7 +369,8 @@ final class WorkoutTracker: ObservableObject {
     private func saveRecord(_ s: WorkoutStats) -> WorkoutRecord {
         let record = WorkoutRecord(
             startedAt: s.startedAt, activeSec: s.activeSec, distanceM: s.distanceM, calories: s.calories,
-            avgRpm: s.avgRpm, avgResistance: s.avgResistance, avgHeartRate: s.avgHeartRate, maxHeartRate: s.maxHeartRate
+            avgRpm: s.avgRpm, avgResistance: s.avgResistance, avgHeartRate: s.avgHeartRate, maxHeartRate: s.maxHeartRate,
+            machineType: s.machineType ?? 11, strokes: s.family == .rower ? s.strokes : nil
         )
         let list = Array(([record] + history).prefix(Self.maxHistory))
         history = list
@@ -327,7 +385,7 @@ final class WorkoutTracker: ObservableObject {
         }
         // Same JSON shape as the Android app.
         let arr: [[String: Any]] = list.map { r in
-            [
+            var o: [String: Any] = [
                 "t": r.startedAt,
                 "sec": r.activeSec,
                 "m": r.distanceM,
@@ -336,7 +394,10 @@ final class WorkoutTracker: ObservableObject {
                 "res": r.avgResistance,
                 "hr": r.avgHeartRate ?? 0,
                 "hrMax": r.maxHeartRate ?? 0,
+                "type": r.machineType,
             ]
+            if let strokes = r.strokes { o["strokes"] = strokes }
+            return o
         }
         if let data = try? JSONSerialization.data(withJSONObject: arr) {
             settings.workoutHistoryJson = String(data: data, encoding: .utf8)
@@ -357,7 +418,9 @@ final class WorkoutTracker: ObservableObject {
             out.append(WorkoutRecord(
                 startedAt: Int64(t), activeSec: Int(sec), distanceM: m, calories: kcal,
                 avgRpm: num(o, "rpm") ?? 0, avgResistance: num(o, "res") ?? 0,
-                avgHeartRate: hr > 0 ? hr : nil, maxHeartRate: hrMaxValue > 0 ? hrMaxValue : nil
+                avgHeartRate: hr > 0 ? hr : nil, maxHeartRate: hrMaxValue > 0 ? hrMaxValue : nil,
+                // Records saved before multi-machine support have no type: they are ellipticals.
+                machineType: Int(num(o, "type") ?? 11), strokes: num(o, "strokes").map { Int($0) }
             ))
         }
         return out

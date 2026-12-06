@@ -1,4 +1,4 @@
-# Build + lint. Used by the Kiro "Build and lint after spec task" hook and handy locally.
+# Build + unit tests + lint. Used by the Kiro "Build and lint after spec task" hook and handy locally.
 # Picks a JDK 17+: $env:KGE_JAVA_HOME, then $env:JAVA_HOME if it is 17+, then common install paths.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -19,5 +19,5 @@ $jdk = $candidates | Where-Object { Test-Jdk17 $_ } | Select-Object -First 1
 if (-not $jdk) { Write-Error 'No JDK 17+ found. Set KGE_JAVA_HOME.'; exit 1 }
 $env:JAVA_HOME = $jdk
 
-& .\gradlew.bat assembleDebug lintDebug -q --console=plain
+& .\gradlew.bat assembleDebug testDebugUnitTest lintDebug -q --console=plain
 exit $LASTEXITCODE

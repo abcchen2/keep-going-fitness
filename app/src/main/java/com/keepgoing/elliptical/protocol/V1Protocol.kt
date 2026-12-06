@@ -7,6 +7,7 @@ import com.keepgoing.elliptical.ble.bytesOf
 import com.keepgoing.elliptical.ble.toHex
 import com.keepgoing.elliptical.ble.u
 import com.keepgoing.elliptical.ble.u32be
+import com.keepgoing.elliptical.model.MachineFamily
 import com.keepgoing.elliptical.model.ProtocolKind
 import com.keepgoing.elliptical.model.UiText
 import java.util.UUID
@@ -18,12 +19,16 @@ import java.util.UUID
  *   AB 04 st TT SS bb xx i0 i1 i2 i3 .. .. RR ..
  *   TT = device type (11 = elliptical), SS = sub type, bb = battery,
  *   i0..i3 = revolution interval in ms (big endian), RR (byte 13) = current resistance.
+ * Rowers send `AB 03 …` frames (sub type = byte 6 >> 5); treadmills send `AB 04` with TT = 12 and
+ * a different layout (MobiFrames.v1Treadmill), plus `AD` (step interval) and `AE` (fold state) frames.
  *
  * Resistance write, to FFE0/FFE3:
  *   AB 03 00 TT SS LV xx
  * TT, SS and xx are COPIED from the most recent frame the machine sent. A fixed or
  * zero-filled frame is ignored by the box, and nothing can be sent before the first
  * frame arrives (the box only starts streaming once it is powered/pedalled).
+ *
+ * The write gate stays closed to writes until the first frame tells the family (spec multi-machine).
  */
 class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
     override val kind = ProtocolKind.V1
@@ -61,29 +66,54 @@ class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
 
     override fun onNotify(ch: UUID, value: ByteArray) {
         if (handleStandardNotify(ch, value) || value.isEmpty()) return
+        when (value[0].u()) {
+            // Treadmill-only frames (V1Handler 102–117): any of them is treadmill evidence.
+            0xAD -> {
+                treadmillEvidence(R.string.reason_v1_ad)
+                if (value.size >= 3) MobiFrames.stepRate(value[1].u(), value[2].u())?.let { rate -> host.update { it.copy(stepRate = rate) } }
+                return
+            }
+            0xAE -> {
+                treadmillEvidence(R.string.reason_v1_ae)
+                if (value.size >= 4 && value[1].u() == 1) logRes(R.string.log_v1_fold_state, value[3].u())
+                return
+            }
+        }
         lastFrame = value
-        if (value[0].u() != 0xAB || value.size < 11) return
+        if (value[0].u() != 0xAB || value.size < 11) {
+            logRejected(ch, value)
+            return
+        }
         if (value[1].u() == 4) statusFrame = value
 
         if (value[2].u() in 0..3) host.update { it.copy(battery = value[5].u()) }
 
-        if (!typeKnown && value[1].u() == 4) {
-            typeKnown = true
-            type = value[3].u()
-            subType = value[4].u()
-            val desc = ResistanceTables.describe(type, subType)
-            logRes(R.string.log_v1_frame, type, subType, desc.resolve(host.context), value.toHex())
-            host.update { it.copy(machineDescription = desc) }
-            reportMachineType(type, subType)
-            val caps = ResistanceTables.v1(type, subType)
-            applyRange(1, caps.max, R.string.src_official_table, caps.mode)
+        if (!typeKnown) learnType(value)
+        val family = MachineFamily.fromType(type)
+
+        when (family) {
+            MachineFamily.TREADMILL -> {
+                MobiFrames.v1Treadmill(value, folding = subType == 18)?.let { applySportData(it) }
+                return
+            }
+            MachineFamily.ROWER -> {
+                // Stroke intervals only; see V2Protocol / req 4.6.
+                if (!host.state.unsupportedData) {
+                    logRes(R.string.log_rower_unsupported)
+                    host.update { it.copy(unsupportedData = true) }
+                }
+                logRejected(ch, value)
+                return
+            }
+            else -> Unit
         }
 
-        if (value[1].u() == 4 && (type == ResistanceTables.TYPE_BIKE || type == ResistanceTables.TYPE_ELLIPTICAL) && value.size > 13) {
+        val bikeOrElliptical = family == MachineFamily.BIKE || family == MachineFamily.ELLIPTICAL
+        if (value[1].u() == 4 && bikeOrElliptical && value.size > 13) {
             reportResistance(value[13].u())
         }
 
-        if (type == ResistanceTables.TYPE_BIKE || type == ResistanceTables.TYPE_ELLIPTICAL) {
+        if (bikeOrElliptical) {
             val interval = value.u32be(7)
             if (interval > 0) {
                 var rpm = 60_000.0 / interval
@@ -97,6 +127,43 @@ class V1Protocol(host: ProtocolHost) : MachineProtocol(host) {
             logRes(R.string.log_v1_sending_queued, it)
             setResistance(it)
         }
+    }
+
+    /** First `AB 04` (type in byte 3) or `AB 03` (rower) frame: machine type, range and write gate. */
+    private fun learnType(value: ByteArray) {
+        when (value[1].u()) {
+            4 -> {
+                type = value[3].u()
+                subType = value[4].u()
+            }
+            3 -> {
+                type = ResistanceTables.TYPE_ROWING
+                subType = value[6].u() shr 5
+            }
+            else -> return
+        }
+        typeKnown = true
+        val desc = ResistanceTables.describe(type, subType)
+        logRes(R.string.log_v1_frame, type, subType, desc.resolve(host.context), value.toHex())
+        host.update { it.copy(machineDescription = desc) }
+        reportMachineType(type, subType)
+        val family = MachineFamily.fromType(type)
+        host.resolveFamily(family, R.string.reason_v1_frame)
+        if (family.controllable) {
+            val caps = ResistanceTables.v1(type, subType)
+            applyRange(1, caps.max, R.string.src_official_table, caps.mode)
+        }
+    }
+
+    /** Also late evidence: a box first seen as another type is treated as a treadmill from now on. */
+    private fun treadmillEvidence(reason: Int) {
+        if (type != ResistanceTables.TYPE_TREADMILL) {
+            typeKnown = true
+            type = ResistanceTables.TYPE_TREADMILL
+            reportMachineType(type, subType.takeIf { it >= 0 })
+            host.update { it.copy(machineDescription = ResistanceTables.typeName(type)) }
+        }
+        if (!host.state.readOnly) host.resolveFamily(MachineFamily.TREADMILL, reason)
     }
 
     override fun setResistance(level: Int) {
