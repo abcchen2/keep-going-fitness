@@ -16,6 +16,9 @@
 
 namespace {
 constexpr uint32_t kStaleDataMs = 5000;
+// The last heart rate stays on screen this long without a new valid reading (contact lost, a
+// dropped reading); a single 0 from the grips no longer blanks it.
+constexpr uint32_t kHeartRateHoldMs = 3000;
 constexpr uint32_t kAutoPauseIdleMs = 5000;           // stop pedaling -> pause
 constexpr uint32_t kAutoEndMs = 10UL * 60UL * 1000UL;  // paused or disconnected for 10 min -> end and save
 constexpr uint32_t kTickIntervalMs = 1000;
@@ -145,7 +148,7 @@ bool isRpmFresh(uint32_t now) {
 
 int freshHeartRate(uint32_t now) {
   const int heart = ble.state.latest.heartRateBpm;
-  if (heart <= 0 || ble.state.heartRateUpdatedAtMs == 0 || now - ble.state.heartRateUpdatedAtMs > kStaleDataMs) {
+  if (heart <= 0 || ble.state.heartRateUpdatedAtMs == 0 || now - ble.state.heartRateUpdatedAtMs > kHeartRateHoldMs) {
     return -1;
   }
   return heart;

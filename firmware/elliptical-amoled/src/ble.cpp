@@ -249,6 +249,7 @@ void Ble::loop() {
     v1DelayedFfe4_ = nullptr;
     v1DelayedSubscribeAtMs_ = 0;
   }
+  checkHeartRateWatchdog(now);
   if (state.connected && state.protocol == ProtocolKind::HuanTong && now - htLastHeartbeatMs_ >= 1000) {
     htLastHeartbeatMs_ = now;
     writeHuanTongResistance();
@@ -439,6 +440,11 @@ bool Ble::connectToAddress(const NimBLEAddress& address, const String& name) {
   state.rpmUpdatedAtMs = 0;
   state.heartRateUpdatedAtMs = 0;
   state.resistanceCommandAtMs = 0;
+  heartRateNotified_ = false;
+  heartRateContact_ = false;
+  heartRateValidAtMs_ = 0;
+  heartRatePacketAtMs_ = 0;
+  heartRateResubscribedAtMs_ = 0;
   v1HasFrame_ = false;
   v1PendingLevel_ = -1;
   v1Type_ = 0;
@@ -599,6 +605,7 @@ void Ble::processDisconnect(NimBLEClient* client, uint32_t connectionId) {
   v1Write_ = nullptr;
   v1DelayedFfe4_ = nullptr;
   htWrite_ = nullptr;
+  heartRate_ = nullptr;
   state.connected = false;
   state.connecting = false;
   state.scanFinished = true;
@@ -680,7 +687,29 @@ void Ble::configureStandardServices() {
     const std::string value = battery->readValue();
     if (!value.empty()) state.machineBattery = static_cast<uint8_t>(value[0]);
   }
-  subscribe(characteristic(0x180D, 0x2A37));
+  heartRate_ = characteristic(0x180D, 0x2A37);
+  subscribe(heartRate_);
+}
+
+// Some machines stop sending 0x2A37 notifications once the hands leave the grips and never start
+// again on their own: the first grip shows a heart rate, a later grip in the same session does not.
+// While the link is up and 0x2A37 has delivered a reading before, re-enable the notification
+// (CCCD off, then on) when it has gone silent, or when it keeps sending only "no contact" for long.
+// Never while valid readings arrive: rewriting the CCCD can restart the machine's measurement.
+void Ble::checkHeartRateWatchdog(uint32_t now) {
+  constexpr uint32_t kSilentMs = 5000;        // no 0x2A37 notification at all
+  constexpr uint32_t kNoReadingMs = 15000;    // notifications, but none with a heart rate
+  constexpr uint32_t kResubscribeMs = 10000;  // at most one CCCD rewrite per 10 s
+  if (!state.connected || !heartRate_ || !heartRateNotified_) return;
+  if (now - heartRateValidAtMs_ < kSilentMs) return;
+  const bool silent = now - heartRatePacketAtMs_ >= kSilentMs;
+  const bool noReading = now - heartRateValidAtMs_ >= kNoReadingMs;
+  if ((!silent && !noReading) || now - heartRateResubscribedAtMs_ < kResubscribeMs) return;
+  heartRateResubscribedAtMs_ = now;
+  if (!clientIsConnected()) return;
+  heartRate_->unsubscribe(true);
+  const bool ok = subscribe(heartRate_);
+  Serial.printf("[HR] 0x2A37 %s; re-subscribed %s\n", silent ? "silent" : "no contact", ok ? "ok" : "failed");
 }
 
 bool Ble::configureFtms() {
@@ -988,10 +1017,11 @@ void Ble::mergeSample(const ftms::Sample& sample) {
   if (sample.heartRateBpm >= 30) {
     state.latest.heartRateBpm = sample.heartRateBpm;
     state.heartRateUpdatedAtMs = now;
-  } else if (sample.heartRateBpm == 0) {
-    state.latest.heartRateBpm = -1;
-    state.heartRateUpdatedAtMs = 0;
+    heartRateValidAtMs_ = now;
   }
+  // A 0 ("no contact") is not applied: grips drop single readings while the hands are on them, and
+  // some machines put 0 in the FTMS packet while 0x2A37 carries the reading. Without new valid
+  // readings the shown value goes stale on its own (freshHeartRate in main.cpp).
   if (sample.resistanceLevel >= 0) state.latest.resistanceLevel = sample.resistanceLevel;
   if (sample.strides >= 0) state.latest.strides = sample.strides;
   state.latest.elapsedSec = sample.elapsedSec;
@@ -1121,11 +1151,19 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
     const bool wide = data[0] & 0x01;
     if ((wide && length >= 3) || !wide) {
       const int heartRate = wide ? (data[1] | (data[2] << 8)) : data[1];
-      if (heartRate >= 30 && heartRate <= 250) {
+      const uint32_t now = millis();
+      heartRatePacketAtMs_ = now;
+      const bool valid = heartRate >= 30 && heartRate <= 250;
+      if (valid) {
         state.latest.heartRateBpm = heartRate;
-        state.heartRateUpdatedAtMs = millis();
-      } else {
-        state.latest.heartRateBpm = -1;
+        state.heartRateUpdatedAtMs = now;
+        heartRateValidAtMs_ = now;
+        heartRateNotified_ = true;
+      }
+      // Invalid readings (0 = no contact) are not applied; see mergeSample.
+      if (valid != heartRateContact_) {
+        heartRateContact_ = valid;
+        Serial.printf("[HR] 0x2A37 %s %d\n", valid ? "contact" : "no contact", heartRate);
       }
     }
     return;

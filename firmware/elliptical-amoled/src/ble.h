@@ -108,6 +108,7 @@ class Ble {
   void applyRange(int minimum, int maximum);
   void mergeSample(const ftms::Sample& sample);
   void handleNotify(uint16_t uuid, const uint8_t* data, size_t length);
+  void checkHeartRateWatchdog(uint32_t now);
   void handleFtmsControl(const uint8_t* data, size_t length);
   void handleV2Notification(uint16_t id, const uint8_t* data, size_t length);
   void handleV1Notification(const uint8_t* data, size_t length);
@@ -127,6 +128,13 @@ class Ble {
   BLERemoteCharacteristic* v1Write_ = nullptr;
   BLERemoteCharacteristic* v1DelayedFfe4_ = nullptr;
   BLERemoteCharacteristic* htWrite_ = nullptr;
+  BLERemoteCharacteristic* heartRate_ = nullptr;
+  // Heart-rate watchdog: see Ble::loop().
+  bool heartRateNotified_ = false;     // 0x2A37 delivered a valid reading on this link
+  bool heartRateContact_ = false;      // last 0x2A37 reading was valid (only for the serial log)
+  uint32_t heartRateValidAtMs_ = 0;    // last valid reading from any source (0x2A37 or FTMS)
+  uint32_t heartRatePacketAtMs_ = 0;   // last 0x2A37 notification of any value
+  uint32_t heartRateResubscribedAtMs_ = 0;
   uint32_t scanStartedMs_ = 0;
   uint32_t errorClearAtMs_ = 0;
   uint32_t v1DelayedSubscribeAtMs_ = 0;
