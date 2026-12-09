@@ -93,7 +93,8 @@ fun LandscapeWorkout(
 ) {
     val now = SystemClock.elapsedRealtime()
     val liveRpm = state.rpm?.takeIf { it > 0 && now - state.rpmUpdatedAt <= 5000 } ?: 0.0
-    val liveHr = state.heartRate?.takeIf { now - state.heartRateUpdatedAt <= 5000 }
+    // The last heart rate stays 3 s without a new valid reading (grips drop single readings).
+    val liveHr = state.heartRate?.takeIf { now - state.heartRateUpdatedAt <= 3000 }
     var adjusting by remember { mutableStateOf(false) }
     var showEndDialog by remember { mutableStateOf(false) }
     var showRpmTarget by remember { mutableStateOf(false) }

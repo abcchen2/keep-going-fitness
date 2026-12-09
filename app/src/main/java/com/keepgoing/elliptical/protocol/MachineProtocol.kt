@@ -107,11 +107,12 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
 
     protected fun reportHeartRate(hr: Int) {
         if (hr in 30..250) {
-            host.update { it.copy(heartRate = hr, heartRateUpdatedAt = SystemClock.elapsedRealtime()) }
+            val now = SystemClock.elapsedRealtime()
+            hrValidAt = now
+            hrContact = true
+            host.update { it.copy(heartRate = hr, heartRateUpdatedAt = now) }
         } else if (hr == 0) {
             // 0 is not a valid heart rate: the grips report it when contact is lost.
-            // Clear the value at once instead of leaving a frozen number on screen
-            // until the 5 s staleness window expires.
             reportHeartRateLost()
         }
         // Other out-of-range values are dropped silently (sensor glitch).
@@ -119,14 +120,17 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
 
     /**
      * No heart-rate contact (hands off the grips, or the sensor reports contact
-     * lost). Clears the value so the UI shows "—" right away; logs only on the
-     * transition from a live reading so a long hands-off period stays quiet.
+     * lost). The last reading is kept: grips drop single readings while the hands
+     * are on them, and some machines send 0 in their data frames while 0x2A37
+     * carries the heart rate, so clearing here made the value flicker. Without new
+     * valid readings the UI stops showing it after its freshness window. Logs only
+     * on the transition from a live reading so a long hands-off period stays quiet.
      */
     protected fun reportHeartRateLost() {
-        if (host.state.heartRate != null) {
+        if (hrContact) {
+            hrContact = false
             logRes(R.string.log_hr_contact_lost)
         }
-        host.update { it.copy(heartRate = null, heartRateUpdatedAt = 0) }
     }
 
     // ------------------------------------------------------------- heart-rate watchdog
@@ -135,11 +139,21 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
     // [setupStandardServices]. Some machines stop sending those notifications
     // after contact is lost and never resume them on their own, so a re-grip
     // leaves the UI without heart rate until the user reconnects. While the
-    // link is up and a heart rate was seen before, re-enable the notification
-    // whenever it has been silent for a while.
+    // link is up and 0x2A37 delivered a heart rate before, re-enable the
+    // notification when it has gone silent, or when it keeps reporting only
+    // "no contact" for long. Never while valid readings arrive: rewriting the
+    // CCCD can restart the machine's measurement. The firmware does the same.
 
     private var hrWatchdog: Runnable? = null
     private var hrLastResubscribeAt: Long = 0
+    /** 0x2A37 delivered a valid heart rate on this link. */
+    private var hrNotified = false
+    /** Last valid heart rate from any source. */
+    private var hrValidAt: Long = 0
+    /** Last 0x2A37 notification of any value. */
+    private var hrPacketAt: Long = 0
+    /** The last reading was valid (for the contact-lost log). */
+    private var hrContact = false
 
     private fun startHeartRateWatchdog() {
         if (hrWatchdog != null) return
@@ -147,9 +161,11 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
             override fun run() {
                 val s = host.state
                 val now = SystemClock.elapsedRealtime()
-                if (s.phase == ConnectionPhase.READY && s.heartRateUpdatedAt > 0 &&
-                    now - s.heartRateUpdatedAt > HR_STALE_MS &&
-                    now - hrLastResubscribeAt > HR_RESUBSCRIBE_MS
+                val silent = now - hrPacketAt >= HR_SILENT_MS
+                val noReading = now - hrValidAt >= HR_NO_READING_MS
+                if (s.phase == ConnectionPhase.READY && hrNotified &&
+                    now - hrValidAt >= HR_SILENT_MS && (silent || noReading) &&
+                    now - hrLastResubscribeAt >= HR_RESUBSCRIBE_MS
                 ) {
                     link.characteristic(BleUuids.SERVICE_HEART_RATE, BleUuids.CHAR_HEART_RATE)?.let {
                         hrLastResubscribeAt = now
@@ -253,15 +269,17 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
         when (ch) {
             BleUuids.CHAR_HEART_RATE -> {
                 if (value.size >= 2) {
+                    hrPacketAt = SystemClock.elapsedRealtime()
                     // Flags (Bluetooth Heart Rate Measurement): bit 0 = 16-bit value,
                     // bits 1-2 = sensor contact status (0 not supported, 1 supported but
-                    // no contact, 2 contact detected). A contact-lost frame means the
-                    // hands left the grips: clear the reading at once.
+                    // no contact, 2 contact detected). A no-contact frame may still carry
+                    // an old value, so its number is not used.
                     val contact = (value[0].toInt() shr 1) and 0x03
                     if (contact == 1) {
                         reportHeartRateLost()
                     } else {
                         val hr = if (value[0].toInt() and 1 == 0) value[1].u() else if (value.size >= 3) value.u16le(1) else 0
+                        if (hr in 30..250) hrNotified = true
                         reportHeartRate(hr)
                     }
                 }
@@ -278,8 +296,10 @@ abstract class MachineProtocol(protected val host: ProtocolHost) {
     private companion object {
         const val MAX_REJECTED_LOGS = 20
 
-        /** Heart rate is stale after this long without a valid reading. */
-        const val HR_STALE_MS = 10_000L
+        /** Re-subscribe when 0x2A37 sent nothing at all for this long. */
+        const val HR_SILENT_MS = 5_000L
+        /** Re-subscribe when 0x2A37 kept sending, but no valid heart rate, for this long. */
+        const val HR_NO_READING_MS = 15_000L
         /** Minimum gap between two watchdog re-subscriptions. */
         const val HR_RESUBSCRIBE_MS = 10_000L
         /** How often the watchdog checks for a stale heart rate. */

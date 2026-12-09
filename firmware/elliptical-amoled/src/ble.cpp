@@ -1153,7 +1153,10 @@ void Ble::handleNotify(uint16_t uuid, const uint8_t* data, size_t length) {
       const int heartRate = wide ? (data[1] | (data[2] << 8)) : data[1];
       const uint32_t now = millis();
       heartRatePacketAtMs_ = now;
-      const bool valid = heartRate >= 30 && heartRate <= 250;
+      // Flags bits 1-2: sensor contact status (1 = supported, no contact). Such a frame may still
+      // carry an old value, so its number is not used. Same as the apps.
+      const bool noContact = ((data[0] >> 1) & 0x03) == 1;
+      const bool valid = !noContact && heartRate >= 30 && heartRate <= 250;
       if (valid) {
         state.latest.heartRateBpm = heartRate;
         state.heartRateUpdatedAtMs = now;

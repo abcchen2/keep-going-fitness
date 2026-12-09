@@ -236,7 +236,8 @@ private struct LiveMetrics: View {
             guard let v = value, v > 0, now - at <= 5000 else { return nil }
             return v
         }
-        let liveHr = state.heartRate.flatMap { now - state.heartRateUpdatedAt <= 5000 ? $0 : nil }
+        // The last heart rate stays 3 s without a new valid reading (grips drop single readings).
+        let liveHr = state.heartRate.flatMap { now - state.heartRateUpdatedAt <= 3000 ? $0 : nil }
         let (distance, distanceUnit) = Format.distanceParts(stats.distanceM)
         let distanceCell = MetricItem(label: L("metric_distance"),
                                       value: stats.distanceSource == .notReported ? nil : distance, unit: distanceUnit)
